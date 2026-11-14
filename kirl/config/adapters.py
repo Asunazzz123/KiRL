@@ -168,6 +168,9 @@ def resolve_train_config(
         "logging_steps": values["log_interval"], "eval_steps": values["eval_interval"],
         "save_steps": values["save_interval"], "seed": values["seed"],
         "data_seed": dataset["seed"], "full_determinism": values["deterministic"],
+        # Keep custom string columns (prompt, solution) — Trainer would otherwise
+        # strip fields not in the model's forward() signature before collation.
+        "remove_unused_columns": False,
     }
     if engine["name"] == "fsdp":
         strategy = {"FULL_SHARD": "full_shard", "SHARD_GRAD_OP": "shard_grad_op", "NO_SHARD": "no_shard"}
