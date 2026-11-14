@@ -1,0 +1,44 @@
+# SFT training config: Qwen3.5-4B on GSM8K, single GPU DDP
+
+defaults:
+  - train_schema
+  - algo: sft
+  - dataset: gsm8k_qwen
+  - engine: ddp_qwen4b
+  - profiler: default
+  - rollout: vllm
+  - _self_
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${output_dir}/${now:%Y-%m-%d}/${now:%H-%M-%S-%f}
+
+num_steps: 500
+batch_size: 4
+gradient_accumulation_steps: 8
+prompts_per_batch: 32
+log_interval: 10
+eval_interval: 100
+eval_examples: 200
+output_dir: ./outputs/sft
+save_interval: 250
+best_checkpoint_dir: checkpoints/best
+seed: 42
+deterministic: false
+
+reward:
+  type: gsm8k_reward
+  format_weight: 0.0
+
+generation:
+  max_new_tokens: 256
+  temperature: 1.0
+  top_p: 0.9
+  do_sample: true
+
+rollout:
+  backend: vllm
+  gpu_memory_utilization: 0.4
+  tensor_parallel_size: 1

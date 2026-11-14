@@ -1,0 +1,4 @@
+# SFT Algorithm Configuration
+
+name: sft
+max_seq_length: 1024

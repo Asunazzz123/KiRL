@@ -1,0 +1,9 @@
+# GSM8K dataset config for Qwen3.5-4B experiments
+
+name: gsm8k
+train_path: data/gsm8k/train.jsonl
+eval_path: data/gsm8k/test.jsonl
+prompt_template_path: null
+max_samples: null
+shuffle: true
+seed: 42

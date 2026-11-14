@@ -1,0 +1,14 @@
+# DDP engine config for Qwen3.5-4B, single GPU
+
+name: ddp
+model_id: Qwen/Qwen3.5-4B
+compute_dtype: bfloat16
+param_dtype: float32
+learning_rate: 2.0e-5
+weight_decay: 0.01
+max_grad_norm: 1.0
+warmup_steps: 50
+lr_scheduler: cosine
+optimizer: adamw
+gradient_checkpointing: true
+find_unused_parameters: false
