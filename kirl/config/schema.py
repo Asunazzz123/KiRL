@@ -15,6 +15,8 @@ class AlgoSchema:
     cliprange: float = 0.2
     loss_normalization: str = "token"
     advantage_normalization: str = "group"
+    # SFT-specific; unused by GRPO/PPO/DPO
+    max_seq_length: int = 2048
 
 
 @dataclass
