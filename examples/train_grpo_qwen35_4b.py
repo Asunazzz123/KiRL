@@ -120,6 +120,7 @@ def main():
         model = AutoModelForImageTextToText.from_pretrained(a.model, dtype=torch.bfloat16,
             attn_implementation='sdpa', low_cpu_mem_usage=True)
         model.config.use_cache = False
+        model.config.text_config.use_cache = False
         # Text-only RL: leave unused visual parameters frozen.
         for name, parameter in model.named_parameters():
             if name.startswith('model.visual.'):
