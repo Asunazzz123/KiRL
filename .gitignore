@@ -21,7 +21,7 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-tests/
+
 
 # PyTorch
 *.pt
@@ -50,6 +50,8 @@ checkpoints/
 logs/
 wandb/
 *.log
+## visualization
+index.html
 
 # Data
 data/

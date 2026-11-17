@@ -9,6 +9,7 @@ import warnings
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from typing import Protocol
 
 from .basic_profiler import ProfilerConfig
 from .records import CaptureContext, MetricRecord, StageRecord, TraceArtifact, record_dict, safe_component
@@ -65,11 +66,15 @@ class NullProbe:
 
 
 class Probe:
-    """Use create_probe() for rank gating. Does not synchronize GPUs or ranks.
+    """Observe one worker's stages, metrics, and trace windows.
 
-    stage() measures host wall time, never claims GPU completion. An iteration
-    window includes profiler start/stop/export overhead; nested stage times are
-    not additive. Values must already be CPU Python values.
+    Use ``create_probe()`` for mode/rank gating. All contexts share this instance:
+    - ``with probe``: close outputs on exit.
+    - ``with probe.iteration(i)``: set the iteration ID and control trace capture.
+    - ``with probe.stage(name)``: bind the stage name and record host wall time.
+
+    No GPU/rank synchronization is performed. Iteration timing includes capture
+    overhead; nested timings are not additive. Metrics require CPU Python values.
     """
     enabled = True
 
@@ -283,6 +288,12 @@ class Probe:
 
     def __exit__(self, *exc):
         self.close()
+
+
+class ProbeFactory(Protocol):
+    """Build a probe once backend adapters exist, e.g. ``partial(create_probe, cfg, run_id=...)``."""
+
+    def __call__(self, *, adapters: tuple) -> "Probe | NullProbe": ...
 
 
 def create_probe(config: ProfilerConfig, *, run_id: str, rank=0, role="train", adapters=(), algorithm=None):
