@@ -219,6 +219,10 @@ class _BaseTrainer(Trainer):
         FSDP1 gathering retains the wrapped root. FSDP2 gathers DTensors one
         parameter at a time. DeepSpeed export is intentionally unsupported.
         """
+        def original_name(name):
+            # Recursive named_parameters() exposes activation-checkpoint wrappers.
+            return name.replace("_checkpoint_wrapped_module.", "")
+
         if self.is_deepspeed_enabled:
             raise NotImplementedError("DeepSpeed rollout weight export is not implemented.")
         model = self.model_wrapped
@@ -233,7 +237,7 @@ class _BaseTrainer(Trainer):
                 with FSDP.summon_full_params(model, writeback=False, rank0_only=False):
                     # FSDP cleans nested wrapper names inside this context.
                     for name, parameter in model.named_parameters():
-                        yield name, parameter.detach()
+                        yield original_name(name), parameter.detach()
                 return
             if version != 2:
                 raise NotImplementedError(f"Unsupported FSDP version: {version}")
@@ -244,12 +248,12 @@ class _BaseTrainer(Trainer):
                 tensor = parameter.detach()
                 if isinstance(tensor, DTensor):
                     tensor = tensor.full_tensor()
-                yield name, tensor
+                yield original_name(name), tensor
             return
 
         model = self.accelerator.unwrap_model(model, keep_torch_compile=False)
         for name, parameter in model.named_parameters():
-            yield name, parameter.detach()
+            yield original_name(name), parameter.detach()
 
     def training_step(self, *args: Any, **kwargs: Any) -> torch.Tensor:
         """Attach update context without changing Trainer's loss/backward logic."""

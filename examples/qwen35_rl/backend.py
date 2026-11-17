@@ -1,6 +1,7 @@
 """GenerationBackend with explicit acknowledgement after every weight transfer."""
 import json
 import os
+import signal
 import subprocess
 import time
 from dataclasses import asdict
@@ -26,12 +27,18 @@ class IsolatedVLLMBackend(GenerationBackend):
                 env.pop(key, None)
         env['CUDA_VISIBLE_DEVICES'] = str(rank)
         env['VLLM_WORKER_MULTIPROC_METHOD'] = 'spawn'
+        # Only trusted, local model-update callbacks use this private worker.
+        env['VLLM_ALLOW_INSECURE_SERIALIZATION'] = '1'
+        # Calling a venv interpreter does not put its CLI tools on PATH.
+        env['PATH'] = str(Path(python).absolute().parent) + os.pathsep + env.get('PATH', '')
         self.log = (self.output / f'vllm-rank{rank}.log').open('w')
         self.process = subprocess.Popen([python, str(Path(__file__).with_name('worker.py')),
-            '--model', model, '--socket', self.socket], env=env, stdout=self.log, stderr=subprocess.STDOUT)
+            '--model', model, '--socket', self.socket], env=env, stdout=self.log,
+            stderr=subprocess.STDOUT, start_new_session=True)
         deadline = time.monotonic() + 900
         while not Path(self.socket).exists():
             if self.process.poll() is not None:
+                self.close()
                 raise RuntimeError(f'vLLM exited: see {self.log.name}')
             if time.monotonic() > deadline:
                 self.close()
@@ -93,5 +100,10 @@ class IsolatedVLLMBackend(GenerationBackend):
                         self.process.kill()
                         self.process.wait()
             self.log.close()
+            # EngineCore may outlive a worker which failed during initialization.
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
         self.weight_file.unlink(missing_ok=True)
         Path(self.socket).unlink(missing_ok=True)

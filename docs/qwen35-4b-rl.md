@@ -3,7 +3,7 @@
 This branch runs full text-policy GRPO from the Base checkpoint, with frozen
 vision parameters. It uses the tested KiRL GRPOTrainer on two FSDP2 ranks,
 BF16 computation with FP32 master parameters, activation checkpointing and GPU AdamW. CPU offload is disabled. Every rank has an isolated
-single-GPU vLLM worker. A rollout worker uses level-2 sleep (discard weights, no CPU weight backup) while its trainer updates.
+single-GPU vLLM worker. Rollout workers stay resident with a 25% GPU memory budget each; sleep mode and CPU weight backup are disabled.
 Workers use a separate uv environment because vLLM pins its own Torch build.
 
 Defaults: 20 optimizer steps, one prompt/rank, four completions/prompt,
