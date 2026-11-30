@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+from contextlib import ExitStack
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -19,9 +20,10 @@ from torch.distributed.fsdp import FSDPModule
 from kirl.algorithms.grpo import GRPOTrainer
 from kirl.datasets import BaseDataset
 from kirl.profiler import ProfilerConfig, create_probe
+from kirl.pipeline.train import train_grpo
 from qwen35_rl.phase_profile import PhaseTiming
-from qwen35_rl.backend import IsolatedVLLMBackend
-from qwen35_rl.training import export_model, load_model, optimizer_kwargs, require_sft_export, training_args
+from qwen35_rl.backend import AuditedVLLMIPCBackend
+from qwen35_rl.training import export_model, experiment_config, load_model, require_sft_export
 
 
 def numeric_answer(text):
@@ -40,6 +42,7 @@ class ExperimentLog(TrainerCallback):
         self.path = Path(output) / f'metrics-rank{rank}.jsonl'
         self.trainer = None
         self.before = None
+        self.successful_updates = 0
 
     def write(self, event, **values):
         with self.path.open('a') as f:
@@ -69,6 +72,11 @@ class ExperimentLog(TrainerCallback):
                    cuda_peak_bytes=torch.cuda.max_memory_allocated(),
                    memory_current=Path('/sys/fs/cgroup/memory.current').read_text().strip())
 
+    def on_step_end(self, args, state, control, **kwargs):
+        # Stage 5: count actual optimizer updates, excluding overflow skips.
+        if not self.trainer.accelerator.optimizer_step_was_skipped:
+            self.successful_updates += 1
+
     def on_train_end(self, args, state, control, **kwargs):
         after = self.sample()
         changed = sum(not torch.equal(a, b) for a, b in zip(self.before, after))
@@ -78,6 +86,8 @@ class ExperimentLog(TrainerCallback):
                    reference_samples_unchanged=reference_unchanged)
         if not reference_unchanged:
             raise RuntimeError('Frozen reference parameter samples changed')
+        if self.trainer._generation_backend.version != self.successful_updates + 1:
+            raise RuntimeError('Initial policy or optimizer updates were not acknowledged by vLLM')
 
 
 class AuditedGRPOTrainer(GRPOTrainer):
@@ -92,8 +102,9 @@ class AuditedGRPOTrainer(GRPOTrainer):
         return result
 
     def compute_loss(self, *args, **kwargs):
-        if self._generation_backend.version != self.state.global_step:
-            raise RuntimeError('Rollout worker policy version is stale')
+        # Stage 5: initial publication precedes rollout; IPC verifies each required version.
+        if self._generation_backend.version < 1:
+            raise RuntimeError('Rollout worker has not received the initial policy')
         loss = super().compute_loss(*args, **kwargs)
         if not torch.isfinite(loss).all():
             raise FloatingPointError('GRPO loss is not finite')
@@ -149,33 +160,42 @@ def main():
         groups = [scores[i:i+a.group_size] for i in range(0, len(scores), a.group_size)]
         audit.write('reward', scores=scores, groups_with_signal=sum(len(set(g)) > 1 for g in groups))
         return scores
-    backend = IsolatedVLLMBackend(a.model, output, a.rollout_python, rank)
-    probe = create_probe(ProfilerConfig(mode="basic" if a.profile else "off", all_ranks=True,
-        output_dir=str(output / "profile")), run_id="qwen35", rank=rank, algorithm="grpo")
+    config = experiment_config(a.model, a.checkpoint_dir or output / 'trainer',
+                               a.steps, 1e-6, a.optimizer, group_size=a.group_size,
+                               completion_tokens=a.completion_tokens, worker_python=a.rollout_python)
+    group_was_initialized = torch.distributed.is_initialized()
     try:
-        model = load_model(a.model)
-        args = training_args(a.checkpoint_dir or output / 'trainer', a.steps, 1e-6)
-        trainer = AuditedGRPOTrainer(model, args=args, probe=probe, train_dataset=BaseDataset(samples),
-            processing_class=tokenizer, generation_backend=backend, reward_fn=reward,
-            algo_config={'group_size': a.group_size, 'beta': 0.01},
-            generation_config={'max_new_tokens': a.completion_tokens, 'temperature': 1.0, 'top_p': 1.0},
-            **optimizer_kwargs(a.optimizer, 1e-6))
-        if a.profile:
-            backend.probe = probe
-            trainer.timing = PhaseTiming(probe)
-            trainer.add_callback(trainer.timing)
-        audit.trainer = trainer
-        trainer.add_callback(audit)
-        result = trainer.train()
-        audit.write('result', metrics=result.metrics, policy_version=backend.version)
-        if backend.version != trainer.state.max_steps:
-            raise RuntimeError('Not all optimizer updates acknowledged by vLLM')
-        if a.sft_run_id:
-            export_model(trainer, a.checkpoint_dir, a.sft_run_id, a.optimizer, 'rl')
+        # Stage 5: this recipe owns its injected audit backend and probe.
+        with ExitStack() as resources:
+            probe = resources.enter_context(create_probe(
+                ProfilerConfig(mode="basic" if a.profile else "off", all_ranks=True,
+                               output_dir=str(output / "profile")),
+                run_id="qwen35", rank=rank, algorithm="grpo"))
+            backend = AuditedVLLMIPCBackend(config.rollout, output=output, rank=rank,
+                                            device=torch.device("cuda", rank), probe=probe,
+                                            **config.ipc_options)
+            resources.callback(backend.close)
+
+            def trainer_factory(**kwargs):
+                trainer = AuditedGRPOTrainer(**kwargs)
+                if a.profile:
+                    trainer.timing = PhaseTiming(probe)
+                    trainer.add_callback(trainer.timing)
+                audit.trainer = trainer
+                trainer.add_callback(audit)
+                if a.sft_run_id:
+                    class ExportStage(TrainerCallback):
+                        def on_train_end(self, args, state, control, **unused):
+                            export_model(trainer, a.checkpoint_dir, a.sft_run_id, a.optimizer, 'rl')
+                    trainer.add_callback(ExportStage())
+                return trainer
+
+            result = train_grpo(config, model=load_model(a.model), tokenizer=tokenizer,
+                                train_dataset=BaseDataset(samples), reward_fn=reward,
+                                generation_backend=backend, probe=probe, trainer_factory=trainer_factory)
+            audit.write('result', metrics=result.metrics, policy_version=result.policy_version)
     finally:
-        probe.close()
-        backend.close()
-        if torch.distributed.is_initialized():
+        if not group_was_initialized and torch.distributed.is_initialized():
             torch.distributed.destroy_process_group()
 
 

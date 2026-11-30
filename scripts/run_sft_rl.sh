@@ -40,6 +40,7 @@ python examples/train_grpo_gsm8k_rl.py "sft_checkpoint=${SFT_CKPT}"
 echo ""
 echo "=========================================="
 echo "All done.  $(date)"
-echo "GRPO checkpoint: $(find outputs/grpo -name 'config.json' \
-       -path '*/checkpoints/best/*' | xargs -I{} dirname {} | sort | tail -1)"
+# Stage 5: the shared GRPO entry exports the final model; best selection is external.
+echo "GRPO final model: $(find outputs/grpo -name 'config.json' \
+       -path '*/final-model/*' | xargs -I{} dirname {} | sort | tail -1)"
 echo "=========================================="

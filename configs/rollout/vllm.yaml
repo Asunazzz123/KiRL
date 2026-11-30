@@ -1,5 +1,6 @@
 # This budget must be chosen for the intended training/inference placement.
-backend: vllm
+# Stage 1: Use one CUDA IPC worker per training rank.
+backend: vllm_ipc
 gpu_memory_utilization: 0.4
 tensor_parallel_size: 1
 max_model_len: null

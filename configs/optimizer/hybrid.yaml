@@ -1,0 +1,5 @@
+# Stage 2: Place optimizer master weights and states independently of FSDP.
+mode: hybrid
+cpu_ratio: 1.0
+sub_group_size: 1000000000
+kwargs: {}

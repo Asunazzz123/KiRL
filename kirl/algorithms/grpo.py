@@ -9,6 +9,8 @@ from transformers import PreTrainedModel, TrainingArguments, PreTrainedTokenizer
 from .core_algo import compute_grpo_policy_loss
 from .base import _BaseTrainer, RewardFunc, RolloutData, RolloutWeightSyncCallback, ReferencePolicyCallback
 from ..engine.inference.base import GenerationBackend, GenerationConfig
+# Stage 1: share develop's FSDP preparation and rollout parameter lifecycle.
+from ..distributed.fsdp_config import FSDPConfig
 from ..datasets import BaseDataset, RLDataCollator
 from ..utils.logging import Log
 from ..profiler.probe import NullProbe, Probe
@@ -46,7 +48,8 @@ class GRPOTrainer(_BaseTrainer):
         tokenizer_init_kwargs: Mapping[str, Any] | None = None,
         processing_class: PreTrainedTokenizerBase | None = None,
         optimizer_cls_and_kwargs=None,
-        data_collator=None
+        data_collator=None,
+        fsdp_backend_config: FSDPConfig | None = None,
     ):
         args = self._validate_config(args, algo_config, generation_config)
         self.algo_config = {**self._ALGO_DEFAULTS, **(algo_config if algo_config is not None else {})}
@@ -78,7 +81,8 @@ class GRPOTrainer(_BaseTrainer):
             processing_class=tokenizer,
             data_collator=data_collator,
             **({"optimizer_cls_and_kwargs": optimizer_cls_and_kwargs} if optimizer_cls_and_kwargs else {}),
-            probe=probe
+            probe=probe,
+            fsdp_backend_config=fsdp_backend_config,
         )
         if self.algo_config["beta"] > 0:
             self._create_reference_policy()
@@ -92,12 +96,18 @@ class GRPOTrainer(_BaseTrainer):
         backend: GenerationBackend | None = None
     ) -> None :
         gc = self.generation_config
+        # Stage 2: keep every declared sampling option on the path to the backend.
         self._generation_config = GenerationConfig(
             num_return_sequences=self.algo_config["group_size"],
             max_new_tokens=gc["max_new_tokens"],
             do_sample=gc["do_sample"],
             temperature=gc["temperature"],
             top_p=gc["top_p"],
+            top_k=gc.get("top_k", -1),
+            stop=tuple(gc.get("stop", ())),
+            stop_token_ids=tuple(gc.get("stop_token_ids", ())),
+            ignore_eos=gc.get("ignore_eos", False),
+            seed=gc.get("seed"),
             return_logprobs=True,
         )
         self._generation_backend: GenerationBackend | None = backend
