@@ -60,7 +60,11 @@ class IsolatedVLLMBackend(GenerationBackend):
         return self._receive()
 
     def generate(self, prompt_token_ids, config):
-        rows = self._call('generate', (prompt_token_ids, asdict(config)))
+        if getattr(self, "probe", None) is None:
+            rows = self._call('generate', (prompt_token_ids, asdict(config)))
+        else:
+            with self.probe.stage("vllm.generate_rpc"):
+                rows = self._call('generate', (prompt_token_ids, asdict(config)))
         with (self.output / f'rollouts-rank{self.rank}.jsonl').open('a') as f:
             for row in rows:
                 f.write(json.dumps({'policy_version': self.version, **row}) + '\n')

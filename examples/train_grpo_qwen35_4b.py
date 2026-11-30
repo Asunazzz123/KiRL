@@ -14,10 +14,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import torch
-from transformers import AutoModelForImageTextToText, AutoTokenizer, TrainerCallback, TrainingArguments
+from transformers import AutoTokenizer, TrainerCallback
+from torch.distributed.fsdp import FSDPModule
 from kirl.algorithms.grpo import GRPOTrainer
 from kirl.datasets import BaseDataset
+from kirl.profiler import ProfilerConfig, create_probe
+from qwen35_rl.phase_profile import PhaseTiming
 from qwen35_rl.backend import IsolatedVLLMBackend
+from qwen35_rl.training import export_model, load_model, optimizer_kwargs, require_sft_export, training_args
 
 
 def numeric_answer(text):
@@ -47,9 +51,16 @@ class ExperimentLog(TrainerCallback):
                 if hasattr(p, 'to_local') else p.detach().flatten()[:32].cpu().clone()
                 for p in (module if module is not None else self.trainer.model_wrapped).parameters()]
 
+    def reference_sample(self):
+        reference = self.trainer.reference_model
+        for module in reversed(list(reference.modules())):
+            if isinstance(module, FSDPModule):
+                module.reshard()
+        return self.sample(reference)
+
     def on_train_begin(self, args, state, control, **kwargs):
         self.before = self.sample()
-        self.reference_before = self.sample(self.trainer.reference_model)
+        self.reference_before = self.reference_sample()
         self.write('train_begin', reference_frozen=not any(
             p.requires_grad for p in self.trainer.reference_model.parameters()))
 
@@ -62,7 +73,7 @@ class ExperimentLog(TrainerCallback):
         after = self.sample()
         changed = sum(not torch.equal(a, b) for a, b in zip(self.before, after))
         reference_unchanged = all(torch.equal(a, b) for a, b in zip(
-            self.reference_before, self.sample(self.trainer.reference_model)))
+            self.reference_before, self.reference_sample()))
         self.write('train_end', step=state.global_step, changed_parameter_samples=changed,
                    reference_samples_unchanged=reference_unchanged)
         if not reference_unchanged:
@@ -70,6 +81,16 @@ class ExperimentLog(TrainerCallback):
 
 
 class AuditedGRPOTrainer(GRPOTrainer):
+    timing = None
+
+    def _run_rollout(self, *args, **kwargs):
+        if self.timing is None:
+            return super()._run_rollout(*args, **kwargs)
+        with self._probe.stage("rollout"):
+            result = super()._run_rollout(*args, **kwargs)
+        self.timing.rollout_complete(result[0].response_mask)
+        return result
+
     def compute_loss(self, *args, **kwargs):
         if self._generation_backend.version != self.state.global_step:
             raise RuntimeError('Rollout worker policy version is stale')
@@ -84,26 +105,39 @@ def main():
     p.add_argument('--model', required=True)
     p.add_argument('--data', required=True)
     p.add_argument('--output', required=True)
+    p.add_argument('--checkpoint-dir', type=Path,
+                   help='Trainer output directory, separate from profiling logs')
     p.add_argument('--rollout-python', required=True)
     p.add_argument('--steps', type=int, default=20)
     p.add_argument('--group-size', type=int, default=4)
     p.add_argument('--completion-tokens', type=int, default=256)
+    p.add_argument('--profile', action='store_true')
+    p.add_argument('--optimizer', choices=('fullgpu', 'cpu-offload'), default='fullgpu')
+    p.add_argument('--sft-run-id')
     a = p.parse_args()
+    if a.sft_run_id:
+        if a.checkpoint_dir is None:
+            p.error('--sft-run-id requires --checkpoint-dir')
+        require_sft_export(Path(a.model), a.sft_run_id, a.optimizer)
+    if a.profile and int(os.environ.get('WORLD_SIZE', '1')) != 2:
+        p.error('--profile requires two ranks')
     rank = int(os.environ['LOCAL_RANK'])
     torch.set_num_threads(8)
     torch.cuda.set_device(rank)
     output = Path(a.output)
     output.mkdir(parents=True, exist_ok=True)
-    (output / f'arguments-rank{rank}.json').write_text(json.dumps(vars(a), indent=2))
+    (output / f'arguments-rank{rank}.json').write_text(json.dumps(vars(a), indent=2, default=str))
     tokenizer = AutoTokenizer.from_pretrained(a.model, padding_side='left')
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
     raw = json.loads(Path(a.data).read_text())
     samples = []
     for row in raw:
-        prompt = ('Solve the math problem. Show the calculation and end with "#### <answer>".\n'
-                  'Question: If you have 2 apples and get 3 more, how many apples do you have?\n'
-                  'Answer: 2 + 3 = 5.\n#### 5\n\nQuestion: ' + row['question'] + '\nAnswer:')
+        prompt = f"Question: {row['question']}\nAnswer:"
+        if not a.sft_run_id:
+            prompt = ('Solve the math problem. Show the calculation and end with "#### <answer>".\n'
+                      'Question: If you have 2 apples and get 3 more, how many apples do you have?\n'
+                      'Answer: 2 + 3 = 5.\n#### 5\n\n' + prompt)
         if len(tokenizer.encode(prompt)) <= 512:
             samples.append({'prompt': prompt, 'solution': row['answer']})
     if len(samples) < 2:
@@ -116,37 +150,30 @@ def main():
         audit.write('reward', scores=scores, groups_with_signal=sum(len(set(g)) > 1 for g in groups))
         return scores
     backend = IsolatedVLLMBackend(a.model, output, a.rollout_python, rank)
+    probe = create_probe(ProfilerConfig(mode="basic" if a.profile else "off", all_ranks=True,
+        output_dir=str(output / "profile")), run_id="qwen35", rank=rank, algorithm="grpo")
     try:
-        model = AutoModelForImageTextToText.from_pretrained(a.model, dtype=torch.bfloat16,
-            attn_implementation='sdpa', low_cpu_mem_usage=True)
-        model.config.use_cache = False
-        model.config.text_config.use_cache = False
-        # Text-only RL: leave unused visual parameters frozen.
-        for name, parameter in model.named_parameters():
-            if name.startswith('model.visual.'):
-                parameter.requires_grad_(False)
-        args = TrainingArguments(output_dir=str(output / 'trainer'), max_steps=a.steps,
-            per_device_train_batch_size=1, gradient_accumulation_steps=1,
-            learning_rate=1e-6, lr_scheduler_type='constant', weight_decay=0.0,
-            optim='adamw_torch',
-            max_grad_norm=1.0, bf16=True, report_to='none', logging_steps=1,
-            save_strategy='no', remove_unused_columns=False, seed=42, ddp_timeout=1800,
-            dataloader_num_workers=0, dataloader_pin_memory=False,
-            fsdp='full_shard auto_wrap',
-            fsdp_config={'version': 2, 'cpu_offload': False,
-                         'transformer_layer_cls_to_wrap': ['Qwen3_5DecoderLayer'],
-                         'activation_checkpointing': True, 'cpu_ram_efficient_loading': False})
-        trainer = AuditedGRPOTrainer(model, args=args, train_dataset=BaseDataset(samples),
+        model = load_model(a.model)
+        args = training_args(a.checkpoint_dir or output / 'trainer', a.steps, 1e-6)
+        trainer = AuditedGRPOTrainer(model, args=args, probe=probe, train_dataset=BaseDataset(samples),
             processing_class=tokenizer, generation_backend=backend, reward_fn=reward,
             algo_config={'group_size': a.group_size, 'beta': 0.01},
-            generation_config={'max_new_tokens': a.completion_tokens, 'temperature': 1.0, 'top_p': 1.0})
+            generation_config={'max_new_tokens': a.completion_tokens, 'temperature': 1.0, 'top_p': 1.0},
+            **optimizer_kwargs(a.optimizer, 1e-6))
+        if a.profile:
+            backend.probe = probe
+            trainer.timing = PhaseTiming(probe)
+            trainer.add_callback(trainer.timing)
         audit.trainer = trainer
         trainer.add_callback(audit)
         result = trainer.train()
         audit.write('result', metrics=result.metrics, policy_version=backend.version)
-        if backend.version != a.steps:
+        if backend.version != trainer.state.max_steps:
             raise RuntimeError('Not all optimizer updates acknowledged by vLLM')
+        if a.sft_run_id:
+            export_model(trainer, a.checkpoint_dir, a.sft_run_id, a.optimizer, 'rl')
     finally:
+        probe.close()
         backend.close()
         if torch.distributed.is_initialized():
             torch.distributed.destroy_process_group()
