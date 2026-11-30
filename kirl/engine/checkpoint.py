@@ -24,7 +24,7 @@ _KIRL_VERSION = "0.1.0"
 _T = TypeVar("_T")
 
 
-def run_on_main(trainer: Trainer, action: Callable[[], _T]) -> _T | None:
+def run_on_main(trainer: Trainer | None, action: Callable[[], _T]) -> _T | None:
     """Run a small serializable action on rank zero; all ranks must call.
 
     Its result or a caught Python exception is broadcast before anyone proceeds.
@@ -34,7 +34,7 @@ def run_on_main(trainer: Trainer, action: Callable[[], _T]) -> _T | None:
 
     # Stage 3: communicate write failures instead of stranding peers at a barrier.
     distributed = dist.is_available() and dist.is_initialized()
-    main = dist.get_rank() == 0 if distributed else trainer.is_world_process_zero()
+    main = dist.get_rank() == 0 if distributed else (trainer is None or trainer.is_world_process_zero())
     result: list[Any] = [None]
     if main:
         try:

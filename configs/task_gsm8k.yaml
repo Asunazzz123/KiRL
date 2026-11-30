@@ -1,0 +1,53 @@
+defaults:
+  - dataset@shared.dataset: gsm8k_qwen
+  - profiler@shared.profiler: default
+  - optimizer@shared.optimizer: native
+  - rollout@stages.grpo.config.rollout: vllm
+  - _self_
+
+task: qwen35_gsm8k_grpo
+order: [grpo]
+output:
+  root: ./outputs
+shared:
+  engine:
+    name: fsdp
+    model_id: Qwen/Qwen3.5-4B-Base
+    fsdp_version: 2
+    sharding_strategy: FULL_SHARD
+    transformer_layer_cls_to_wrap: [Qwen3_5DecoderLayer]
+    compute_dtype: bfloat16
+    param_dtype: bfloat16
+    learning_rate: 1.0e-6
+  batch_size: 1
+  gradient_accumulation_steps: 1
+  log_interval: 1
+  save_interval: 50
+  training_args:
+    report_to: none
+  profiler:
+    global:
+      mode: basic
+      all_ranks: true
+      sample_every_steps: 50
+stages:
+  grpo:
+    config:
+      num_steps: 350
+      algo:
+        group_size: 4
+        beta: 0.01
+      generation:
+        max_new_tokens: 1024
+      rollout:
+        gpu_memory_utilization: 0.25
+        max_model_len: 2048
+      ipc:
+        language_model_only: true
+        allowed_missing_prefixes: [model.visual.]
+    evaluation:
+      every_steps: 50
+      examples: 1319
+      generation:
+        max_new_tokens: 1024
+        do_sample: false

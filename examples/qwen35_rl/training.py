@@ -3,23 +3,15 @@ import json
 from pathlib import Path
 
 import torch
-from transformers import AutoModelForImageTextToText, TrainingArguments
+from transformers import TrainingArguments
 
 from kirl.config import resolve_train_config
 from kirl.engine.checkpoint import export_hf_model, run_on_main
 
 
 def load_model(source):
-    # Stage 5: model class, cache policy and frozen vision tower are Qwen recipe choices.
-    model = AutoModelForImageTextToText.from_pretrained(
-        source, dtype=torch.bfloat16, attn_implementation="sdpa", low_cpu_mem_usage=True
-    )
-    model.config.use_cache = False
-    model.config.text_config.use_cache = False
-    for name, parameter in model.named_parameters():
-        if name.startswith("model.visual."):
-            parameter.requires_grad_(False)
-    return model
+    from kirl.pipeline.models import load_model as load_policy
+    return load_policy(source, torch.bfloat16)
 
 
 def experiment_config(source, output, steps, lr, mode, *, stage="grpo",

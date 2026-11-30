@@ -43,7 +43,7 @@ KiRL/
 │   │       ├── vllm_config.py  # VLLMBackendConfig dataclass
 │   │       └── vllm_engine.py  # vLLMEngine: generate, weight_sync, server mode
 │   ├── pipeline/                # Training/inference pipeline
-│   │   ├── train.py            # Training loop (stub)
+│   │   ├── train.py            # Task execution, stage handoff and artifacts
 │   │   ├── evaluate.py         # Evaluation loop
 │   │   └── rewards.py          # Reward function exports
 │   ├── profiler/                # Non-blocking observation layer
@@ -81,6 +81,44 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
 pip install transformers datasets hydra-core wandb
 ```
+
+### Task recipes
+
+KiRL composes a task YAML and runs its SFT, GRPO and evaluation stages in the specified order.
+Run the Qwen3.5 GSM8K recipe on two GPUs from the repository root:
+
+```bash
+uv run torchrun --standalone --nproc-per-node=2 -m kirl.pipeline run configs/task_gsm8k.yaml \
+  shared.dataset.train_path=/data/train.jsonl shared.dataset.eval_path=/data/test.jsonl \
+  +stages.grpo.config.ipc.worker_python=/opt/vllm/bin/python
+uv run python -m kirl.pipeline report "outputs/qwen35_gsm8k_grpo/$RUN_ID"
+```
+
+Set `RUN_ID` to the directory name printed by the training command. The input files contain one GSM8K question and answer per line. Set `shared.engine.model_id`
+to a Hub ID or local weights directory. For a single process use `python -m kirl.pipeline run`.
+Put common settings under `shared` and stage-specific overrides under `stages.<name>.config`.
+The training stages accept the existing engine, optimizer, algorithm, generation and rollout
+config groups. `batch_size` counts prompts per rank per GRPO microbatch. Each prompt generates
+`algo.group_size` completions. Evaluation has its own generation settings.
+
+For SFT followed by GRPO, set `order: [sft, grpo]`, define both stages, and set
+`stages.grpo.config.engine.model_id` to `artifact:sft/final` or `artifact:sft/best`.
+Task SFT supervises the full GSM8K answer. The evaluator scores the final number after
+`####`. A stage with `kind: evaluate` can also evaluate an existing model independently.
+
+Each run writes `task.yaml`, resolved stage configs and a `manifest.json` under
+`output.root/<task>/<run_id>/`. Each stage has `checkpoints/` for Trainer resume state,
+`models/` for loadable exports, `metrics/` for step histories, `profile/` for traces
+and `logs/` for rank logs. To use another disk, set e.g. `output.roots.checkpoints`
+or `output.roots.models`. The override retains task, run and stage directories.
+Input paths and relative output roots resolve from the launch directory.
+
+`evaluation.every_steps` exports candidate weights at that interval and includes the final
+model. After training releases its workers, the evaluator scores those exports with the
+configured generation settings. The manifest records every score and points `best` at the
+highest accuracy export, choosing the earliest step on ties. Set `save_interval` separately
+for resumable checkpoints. The offline report command reads metrics and profiles without
+loading model weights.
 
 ### Training Example
 

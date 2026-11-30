@@ -1,248 +1,281 @@
-"""Stage 4: callable GRPO assembly; model and task recipes belong to callers."""
+"""Task-level API for ordered training and accuracy evaluation stages."""
+
 from __future__ import annotations
 
-import hashlib
+import gc
 import json
-import sys
-import warnings
-from dataclasses import dataclass
-from importlib.metadata import PackageNotFoundError, version
+import logging
+import os
+import re
+from contextlib import ExitStack, contextmanager
+from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Any, Callable
+from uuid import uuid4
 
 import torch
-from transformers import PreTrainedModel, TrainerCallback, TrainingArguments
+from accelerate import PartialState
+from omegaconf import OmegaConf
+from transformers import TrainerCallback
 
-from ..algorithms.base import ReferencePolicyCallback, RolloutWeightSyncCallback
-from ..algorithms.grpo import GRPOTrainer
-from ..config import TrainConfig
-from ..datasets import BaseDataset
-from ..distributed.fsdp_config import FSDPConfig
+from ..config import resolve_train_config
+from ..config.schema import DatasetSchema
+from ..datasets.factory import build_dataset
 from ..engine.checkpoint import export_hf_model, run_on_main
 from ..profiler import TorchProfilerAdapter, create_probe
+from ..utils.determinism import set_deterministic_training
+from .artifacts import StagePaths, build_run_report, write_json
+from .evaluate import evaluate_accuracy
+from .models import load_model
+from .train_grpo import GRPOTrainResult, run_grpo_stage, train_grpo
+from .train_sft import run_sft_stage
 
-_RESUME_MANIFEST = "kirl_resume.json"
-
-
-@dataclass(frozen=True)
-class GRPOTrainResult:
-    """Detached outcome; no live worker or Trainer ownership escapes the call."""
-    metrics: dict[str, Any]
-    global_step: int
-    export_dir: Path | None
-    policy_version: int | None
+__all__ = ["GRPOTrainResult", "run_task", "train_grpo"]
 
 
-def _reference_digest(model: PreTrainedModel) -> str:
-    # Stage 4: verify the original KL reference on resume, with bounded CPU copies.
-    digest = hashlib.sha256()
-    for name, tensor in model.state_dict().items():
-        if tensor.is_meta or hasattr(tensor, "to_local"):
-            raise ValueError("Pass a fully loaded, unwrapped initial model")
-        digest.update(repr((name, tuple(tensor.shape), str(tensor.dtype))).encode())
-        flat = tensor.detach().reshape(-1)
-        for offset in range(0, flat.numel(), 1024 * 1024):
-            chunk = flat[offset:offset + 1024 * 1024].contiguous().cpu().view(torch.uint8)
-            digest.update(memoryview(chunk.numpy()))
-    return digest.hexdigest()
+@dataclass
+class Evaluation:
+    every_steps: int | None = None
+    batch_size: int = 4
+    examples: int = 1319
+    generation: dict = field(default_factory=lambda: {"max_new_tokens": 1024, "do_sample": False})
+
+    def __post_init__(self):
+        for n in (self.batch_size, self.examples, self.generation.get("max_new_tokens")):
+            if type(n) is not int or n <= 0:
+                raise ValueError("Specify positive evaluation batch_size, examples and max_new_tokens")
+        if self.every_steps is not None and (type(self.every_steps) is not int or self.every_steps < 1):
+            raise ValueError("evaluation.every_steps must be a positive integer")
 
 
-def _resume_contract(config, model):
+class StageHistory(TrainerCallback):
+    def __init__(self, paths, evaluation):
+        self.paths = paths
+        self.evaluation = evaluation
+        self.candidates = {}
+        self.step = 0
+        self.trainer = None
+
+    def trainer_factory(self, trainer_type, **kwargs):
+        self.trainer = trainer_type(**kwargs)
+        return self.trainer
+
+    def record(self, step, values):
+        with (self.paths.metrics / "history.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({**values, "step": step}) + "\n")
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        if state.is_world_process_zero and logs:
+            self.record(state.global_step, logs)
+
+    def on_step_end(self, args, state, control, **kwargs):
+        self.step = state.global_step
+        interval = self.evaluation.every_steps if self.evaluation else None
+        if interval and self.step % interval == 0 and self.step < state.max_steps:
+            self.candidates[self.step] = export_hf_model(self.trainer, self.paths.models / f"step-{self.step}")
+
+    def on_train_end(self, args, state, control, **kwargs):
+        self.step = state.global_step
+
+
+@contextmanager
+def _distributed():
+    dist = torch.distributed
+    owned = int(os.environ.get("WORLD_SIZE", "1")) > 1 and not dist.is_initialized()
+    if owned:
+        if torch.cuda.is_available():
+            torch.cuda.set_device(int(os.environ["LOCAL_RANK"]))
+        dist.init_process_group("nccl" if torch.cuda.is_available() else "gloo")
+    try:
+        yield dist.get_rank() if dist.is_initialized() else 0
+    finally:
+        if owned:
+            dist.destroy_process_group()
+
+
+def _name(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", value):
+        raise ValueError(f"Invalid run, stage or task name: {value!r}")
+    return value
+
+
+def _train(kind, config, paths, observer, rank, run_id):
+    source = config.resolved["engine"]["model_id"]
+    dtype = getattr(torch, config.resolved["engine"]["compute_dtype"])
+    if config.resolved["deterministic"]:
+        set_deterministic_training(config.resolved["seed"])
+    model = load_model(source, dtype)
+    runner = {"sft": run_sft_stage, "grpo": run_grpo_stage}[kind]
+    final = paths.models / "final"
+    with create_probe(
+        config.profiler.global_config,
+        run_id=run_id,
+        rank=rank,
+        algorithm=kind,
+        adapters=(TorchProfilerAdapter(config.profiler.torch),),
+    ) as probe:
+        try:
+            runner(config, model, paths, observer, probe)
+        finally:
+            observer.trainer = None
+    return final
+
+
+def _execute(kind, raw, paths, evaluation, rank, run_id, base, snapshot):
+    observer = StageHistory(paths, evaluation)
+    artifacts = {}
+    if kind == "evaluate":
+        data = OmegaConf.merge(OmegaConf.structured(DatasetSchema), raw.dataset)
+        for field_name in ("eval_path", "prompt_template_path"):
+            if data[field_name]:
+                data[field_name] = str((base / Path(data[field_name]).expanduser()).resolve())
+        resolved = {
+            "engine": dict(raw.engine),
+            "dataset": OmegaConf.to_container(data),
+            "evaluation": asdict(evaluation),
+        }
+        observer.candidates[0] = raw.engine.model_id
+    else:
+        if kind == "grpo":
+            world = torch.distributed.get_world_size() if torch.distributed.is_initialized() else 1
+            prompts = raw.get("prompts_per_batch", world * raw.get("batch_size", 8))
+            if type(prompts) is not int or prompts <= 0 or prompts % world:
+                raise ValueError("prompts_per_batch must divide evenly across training ranks")
+            if "batch_size" in raw and raw.batch_size != prompts // world:
+                raise ValueError("prompts_per_batch must equal batch_size times the training world size")
+            raw.batch_size, raw.prompts_per_batch = prompts // world, prompts
+        raw.algo = OmegaConf.merge(raw.get("algo", {}), {"name": kind})
+        OmegaConf.update(raw, "profiler.global.output_dir", str(paths.profile))
+        config = resolve_train_config(raw, base_dir=base, output_dir=paths.checkpoints)
+        resolved = dict(config.resolved)
+        if evaluation:
+            resolved["evaluation"] = asdict(evaluation)
+    run_on_main(None, lambda: OmegaConf.save(OmegaConf.create(resolved), snapshot))
+    eval_data = build_dataset(resolved["dataset"], split="eval") if evaluation else None
+    if evaluation and not eval_data:
+        raise ValueError("Supply a nonempty dataset.eval_path for accuracy evaluation")
+    if kind != "evaluate":
+        final = _train(kind, config, paths, observer, rank, run_id)
+        observer.candidates[observer.step] = final
+        artifacts["final"] = str(final)
+        gc.collect()
+
+    scores = []
+    if evaluation:
+        dtype = getattr(torch, resolved["engine"].get("compute_dtype", "bfloat16"))
+        device = PartialState(cpu=raw.get("training_args", {}).get("use_cpu", False)).device
+        for step, model_path in observer.candidates.items():
+            score = evaluate_accuracy(
+                model_path,
+                eval_data,
+                dtype=dtype,
+                generation=evaluation.generation,
+                batch_size=evaluation.batch_size,
+                limit=evaluation.examples,
+                device=device,
+            )
+            scores.append({"step": step, "model": str(model_path), **score})
+            run_on_main(None, partial(observer.record, step, score))
+        best = max(scores, key=lambda item: item["accuracy"])
+        artifacts["best"] = best["model"]
+        checkpoint = paths.checkpoints / f"checkpoint-{best['step']}"
+        if (checkpoint / "trainer_state.json").is_file():
+            best["checkpoint"] = str(checkpoint)
     return {
-        "kind": "trainer_checkpoint", "schema_version": 1,
-        "reference_sha256": _reference_digest(model) if config.algo_config.get("beta", 0.1) > 0 else None,
-        "algo_config": config.algo_config,
-        "generation_config": config.generation_config,
-        "optimizer": config.resolved.get("optimizer", {"mode": "native"}),
-        "optimization": {key: config.resolved["engine"][key] for key in
-                         ("optimizer", "learning_rate", "weight_decay", "lr_scheduler", "warmup_steps", "max_grad_norm")},
-        "sampling": {key: config.resolved[key] for key in
-                     ("batch_size", "gradient_accumulation_steps", "seed")},
-        "data_seed": config.resolved["dataset"]["seed"],
+        "artifacts": artifacts,
+        "evaluations": scores,
+        "global_step": observer.step,
+        "best": best if scores else None,
     }
 
 
-def _validate_resume(path, contract):
-    if path is None:
-        return
-    checkpoint = Path(path)
-    required = [checkpoint / "trainer_state.json", checkpoint / "scheduler.pt", checkpoint / _RESUME_MANIFEST]
-    if any(not item.is_file() for item in required) or not list(checkpoint.glob("optimizer*")):
-        raise ValueError("resume_from_checkpoint requires a full KiRL Trainer checkpoint, not an HF export")
-    if not list(checkpoint.glob("rng_state*.pth")):
-        raise ValueError("Trainer checkpoint has no RNG state")
-    actual = json.loads((checkpoint / _RESUME_MANIFEST).read_text(encoding="utf-8"))
-    if actual != json.loads(json.dumps(contract)):
-        raise ValueError("Resume requires the original reference model and unchanged algorithm/sampling/optimizer config")
+def run_task(task, *, base_dir=None):
+    """Run a composed task mapping. Relative inputs and output roots use base_dir."""
+    base = Path(base_dir or Path.cwd()).resolve()
+    task = OmegaConf.to_container(OmegaConf.create(task), resolve=True, throw_on_missing=True)
+    name = _name(task["task"])
+    stages = task["stages"]
+    if not isinstance(stages, dict) or not stages:
+        raise ValueError("task.stages must be a nonempty ordered mapping")
 
+    def check_keys(mapping, allowed, description):
+        unknown = set(mapping) - set(allowed)
+        if unknown:
+            raise ValueError(f"Unknown {description} fields: {sorted(unknown)}")
 
-def _runtime_versions():
-    result = {"python": sys.version, "cuda": torch.version.cuda}
-    for package in ("torch", "transformers", "accelerate", "kirl"):
-        try:
-            result[package] = version(package)
-        except PackageNotFoundError:
-            result[package] = "source checkout"
-    return result
+    check_keys(task, ("task", "stages", "order", "shared", "output"), "task")
+    order = task.get("order", list(stages))
+    if not isinstance(order, list) or len(order) != len(stages) or set(order) != set(stages):
+        raise ValueError("order must list each stage exactly once")
+    for stage, spec in stages.items():
+        _name(stage)
+        check_keys(spec, ("config", "evaluation", "kind"), stage)
+        if spec.get("kind", stage) not in ("sft", "grpo", "evaluate"):
+            raise ValueError(f"Unsupported stage kind for {stage}")
+    output = task.get("output", {})
+    check_keys(output, ("root", "roots", "run_id"), "output")
+    roots = {key: base / Path(value).expanduser() for key, value in output.get("roots", {}).items()}
+    if roots.keys() - StagePaths.__dataclass_fields__.keys():
+        raise ValueError("Unknown stage output root")
+    with _distributed() as rank:
+        run_id = run_on_main(None, lambda: _name(output.get("run_id", uuid4().hex)))
+        run = base / Path(output.get("root", "outputs")).expanduser() / name / run_id
 
+        def initialize():
+            run.mkdir(parents=True, exist_ok=False)
+            OmegaConf.save(OmegaConf.create(task), run / "task.yaml")
 
-class _RuntimeCallback(TrainerCallback):
-    def __init__(self, trainer, contract):
-        self.trainer, self.contract = trainer, contract
-        self.window = None
+        run_on_main(None, initialize)
+        manifest = {"run_id": run_id, "task": name, "stages": {}}
+        for label in order:
+            spec = stages[label]
+            kind = spec.get("kind", label)
+            paths = StagePaths.resolve(run, label, roots)
+            entry = manifest["stages"][label] = {
+                "kind": kind,
+                "status": "running",
+                "paths": {k: str(v.relative_to(run) if v.is_relative_to(run) else v) for k, v in asdict(paths).items()},
+            }
 
-    def on_train_begin(self, args, state, control, **kwargs):
-        # Stage 4: Trainer has restored/wrapped the policy before this event.
-        with self.trainer._probe.stage("weight_sync.initial"):
-            with self.trainer._policy_params_for_rollout() as params:
-                self.trainer._generation_backend.update_weight(params)
-        return control
+            def prepare(paths=paths):
+                for path in asdict(paths).values():
+                    path.mkdir(parents=True, exist_ok=False)
+                write_json(run / "manifest.json", manifest)
 
-    def on_step_begin(self, args, state, control, **kwargs):
-        probe = self.trainer._probe
-        probe.step(state.global_step)
-        self.window = probe.iteration(state.global_step,
-                                      policy_version=getattr(self.trainer._generation_backend, "version", None))
-        self.window.__enter__()
-        return control
-
-    def on_step_end(self, args, state, control, **kwargs):
-        self.close()
-        return control
-
-    def on_save(self, args, state, control, **kwargs):
-        # Stage 4: metadata accompanies Trainer's optimizer/scheduler/RNG checkpoint.
-        path = Path(args.output_dir) / f"checkpoint-{state.global_step}" / _RESUME_MANIFEST
-        run_on_main(self.trainer, lambda: path.write_text(json.dumps(self.contract, indent=2), encoding="utf-8"))
-        return control
-
-    def close(self):
-        if self.window is not None:
-            window, self.window = self.window, None
-            window.__exit__(*sys.exc_info())
-
-
-def _make_backend(config, args, probe):
-    # Stage 1/4: importing this entry never imports vLLM into the Trainer interpreter.
-    from ..engine.inference.vllm_ipc import VLLMIPCBackend
-    if args.device.type != "cuda":
-        raise ValueError("Default CUDA IPC backend needs Linux/CUDA; pass a backend for CPU training")
-    return VLLMIPCBackend(config.rollout, device=args.device, probe=probe,
-                          log_path=Path(args.output_dir) / f"vllm-rank{args.process_index}.log",
-                          **config.ipc_options)
-
-
-def train_grpo(
-    config: TrainConfig, *, model: PreTrainedModel, tokenizer,
-    train_dataset: BaseDataset, reward_fn, eval_dataset: BaseDataset | None = None,
-    generation_backend=None, probe=None,
-    trainer_factory: Callable[..., GRPOTrainer] = GRPOTrainer, callbacks=(),
-    export_dir: str | Path | None = None, export_metadata: dict | None = None,
-) -> GRPOTrainResult:
-    """Train supplied objects with a default rank-local CUDA IPC rollout worker.
-
-    Every training rank must call this function. The caller owns supplied backend,
-    probe, model and the launcher/Accelerate process group. Created backends/probes
-    are closed on success and failure. ``model`` is the initial, unwrapped policy;
-    on resume supply the same original weights so the frozen reference is rebuilt.
-    Only full checkpoints created by this entry are accepted for resume.
-    """
-    if not isinstance(config, TrainConfig):
-        raise TypeError("config must be a resolved TrainConfig")
-    if not isinstance(model, PreTrainedModel):
-        raise TypeError("Load the HF model in the caller and pass a PreTrainedModel")
-    if config.algo_config.get("name", "grpo") != "grpo":
-        raise ValueError("train_grpo only accepts the grpo algorithm")
-    GRPOTrainer._validate_config(None, config.algo_config, config.generation_config)
-    GRPOTrainer._validate_dataset(train_dataset)
-    GRPOTrainer._validate_dataset(eval_dataset)
-    GRPOTrainer._normalize_rewards(reward_fn)
-    if train_dataset is None or len(train_dataset) == 0 or tokenizer is None:
-        raise ValueError("Provide a tokenizer and a nonempty training dataset")
-    if generation_backend is not None and any(
-        not callable(getattr(generation_backend, name, None)) for name in ("generate", "update_weight")
-    ):
-        raise TypeError("A training backend must implement generate and synchronous update_weight")
-    if generation_backend is None and config.rollout.tensor_parallel_size != 1:
-        raise ValueError("The default rank-local IPC backend requires tensor_parallel_size=1")
-    if config.training_args.get("deepspeed"):
-        raise NotImplementedError("This entry supports single-device, DDP and FSDP training")
-    # Stage 4: scoring/best selection belongs to the recipe; HF's default eval
-    # loop cannot feed prompt/solution strings to a causal language model.
-    options = config.training_args
-    if (options.get("eval_strategy", "no") != "no"
-            or options.get("evaluation_strategy", "no") != "no"
-            or options.get("eval_on_start") or options.get("load_best_model_at_end")
-            or options.get("save_strategy") == "best"):
-        raise NotImplementedError("Online Trainer evaluation and best-model selection must be implemented in the experiment")
-    if options.get("save_only_model"):
-        raise ValueError("Use export_dir for model-only artifacts; Trainer checkpoints must include resume state")
-    if generation_backend is None and config.resolved["engine"]["cpu_offload"]:
-        raise NotImplementedError("Default CUDA IPC does not support FSDP parameter CPU offload; optimizer CPU placement is supported")
-
-    # Stage 4: reject incompatible resume inputs before launching workers.
-    contract = _resume_contract(config, model)
-    resume = config.resolved.get("resume_from_checkpoint")
-    _validate_resume(resume, contract)
-    args = TrainingArguments(**config.training_args)
-    output = Path(args.output_dir)
-    output.mkdir(parents=True, exist_ok=True)
-    owned = []
-    runtime = None
-    try:
-        if probe is None:
-            probe = create_probe(config.profiler.global_config, run_id=output.name,
-                                 rank=args.process_index, algorithm="grpo",
-                                 adapters=(TorchProfilerAdapter(config.profiler.torch),))
-            owned.append(probe)
-        if generation_backend is None:
-            generation_backend = _make_backend(config, args, probe)
-            owned.append(generation_backend)
-        engine = config.resolved["engine"]
-        fsdp_config = None
-        if args.fsdp:
-            # Stage 1/4: share develop's explicit preparation before optimizer creation.
-            is_v2 = engine.get("fsdp_version", 2) == 2
-            fsdp_config = FSDPConfig(
-                mode="FSDP2" if is_v2 else "FSDP",
-                compute_dtype=getattr(torch, engine["compute_dtype"]),
-                param_dtype=getattr(torch, engine["param_dtype"]),
-                cpu_offload=engine["cpu_offload"],
-                sharding_strategy=None if is_v2 else engine["sharding_strategy"],
-                reshard_after_forward=(engine["sharding_strategy"] == "FULL_SHARD") if is_v2 else None,
-            )
-        trainer = trainer_factory(
-            model=model, args=args, processing_class=tokenizer, train_dataset=train_dataset,
-            eval_dataset=eval_dataset, reward_fn=reward_fn, generation_backend=generation_backend,
-            algo_config=dict(config.algo_config), generation_config=dict(config.generation_config),
-            probe=probe, optimizer_cls_and_kwargs=config.optimizer_cls_and_kwargs,
-            fsdp_backend_config=fsdp_config,
-        )
-        runtime = _RuntimeCallback(trainer, contract)
-        # Keep reference preparation and update publication before experiment callbacks.
-        registered = trainer.callback_handler.callbacks
-        boundary = max((i for i, callback in enumerate(registered)
-                        if isinstance(callback, (ReferencePolicyCallback, RolloutWeightSyncCallback))), default=-1) + 1
-        registered.insert(boundary, runtime)
-        for callback in callbacks:
-            trainer.add_callback(callback)
-        run_on_main(trainer, lambda: (output / "runtime_versions.json").write_text(
-            json.dumps(_runtime_versions(), indent=2), encoding="utf-8"))
-        result = trainer.train(resume_from_checkpoint=resume)
-        exported = export_hf_model(trainer, export_dir, metadata=export_metadata) if export_dir is not None else None
-        return GRPOTrainResult(dict(result.metrics), trainer.state.global_step, exported,
-                               getattr(generation_backend, "version", None))
-    finally:
-        # Stage 4: attempt every owned cleanup; preserve the original training exception.
-        active_error = sys.exc_info()[1]
-        cleanup_errors = []
-        for resource in ([runtime] if runtime is not None else []) + list(reversed(owned)):
             try:
-                resource.close()
-            except BaseException as exc:
-                cleanup_errors.append(exc)
-        if cleanup_errors:
-            if active_error is None:
-                raise cleanup_errors[0]
-            for error in cleanup_errors:
-                warnings.warn(f"GRPO cleanup failed while handling {type(active_error).__name__}: {error}", RuntimeWarning)
+                run_on_main(None, prepare)
+                raw = OmegaConf.merge(task.get("shared", {}), spec.get("config", {}))
+                source = raw.engine.model_id
+                if source.startswith("artifact:"):
+                    previous, key = source.removeprefix("artifact:").split("/")
+                    produced = manifest["stages"].get(previous, {}).get("artifacts", {})
+                    if key not in produced:
+                        raise ValueError(f"{source} requires a completed earlier stage producing {key!r}")
+                    raw.engine.model_id = produced[key]
+                elif source.startswith((".", "/", "~")) or (base / source).is_dir():
+                    raw.engine.model_id = str((base / Path(source).expanduser()).resolve())
+                evaluation = Evaluation(**spec["evaluation"]) if "evaluation" in spec else None
+                if kind == "evaluate" and evaluation is None:
+                    evaluation = Evaluation()
+                logger = logging.getLogger("kirl")
+                with ExitStack() as stack:
+                    handler = logging.FileHandler(paths.logs / f"train-rank{rank}.log", encoding="utf-8")
+                    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+                    stack.callback(handler.close)
+                    old_level = logger.level
+                    logger.setLevel(logging.INFO)
+                    stack.callback(logger.setLevel, old_level)
+                    logger.addHandler(handler)
+                    stack.callback(logger.removeHandler, handler)
+                    entry.update(
+                        _execute(kind, raw, paths, evaluation, rank, run_id, base, run / f"{label}.resolved.yaml")
+                    )
+                entry["status"] = "completed"
+            except Exception as exc:
+                entry.update(status="failed", error=str(exc))
+                if rank == 0:
+                    write_json(run / "manifest.json", manifest)
+                raise
+            run_on_main(None, lambda: write_json(run / "manifest.json", manifest))
+        run_on_main(None, lambda: str(build_run_report(run)))
+        return run

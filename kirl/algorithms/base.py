@@ -18,11 +18,7 @@ from transformers import (
 from ..utils.logging import Log
 from ..datasets import BaseDataset
 from ..profiler import NullProbe, Probe
-from ..distributed.context import DistributedContext
-from ..distributed.fsdp_backend import FSDPBackend
-# Stage 1: share develop's FSDP preparation and rollout parameter lifecycle.
-from ..distributed.fsdp_config import FSDPConfig
-from ..distributed.ref_policy import create_reference_policy, prepare_reference_policy
+from ..distributed.training_backend import TrainingBackend
 
 RewardFunc: TypeAlias = Callable[..., "list[float | None]"]
 
@@ -133,7 +129,7 @@ class _BaseTrainer(Trainer):
             *args: Any,
             run_id: str | None = None,
             probe: Probe | NullProbe | None = None,
-            fsdp_backend_config: FSDPConfig | None = None,
+            training_backend: TrainingBackend | None = None,
             **kwargs: Any
         ) -> None:
         # Allocate before Trainer initialization so subclass hooks can use it.
@@ -146,15 +142,10 @@ class _BaseTrainer(Trainer):
             probe if probe is not None else NullProbe()
         )
         self._evaluating = False
-        self._fsdp_backend_config = fsdp_backend_config
-        self._fsdp_policy = None
+        self.training_backend = training_backend if training_backend is not None else TrainingBackend()
         self._rollout_policy = None
         super().__init__(*args, **kwargs)
-        if fsdp_backend_config is not None:
-            if not self.is_fsdp_enabled:
-                raise ValueError("KiRL FSDP requires FSDP to be enabled in TrainingArguments.")
-            if not hasattr(Trainer, "_prepare_for_training"):
-                raise RuntimeError("KiRL FSDP requires a Trainer with the _prepare_for_training hook.")
+        self.training_backend.validate(self)
         # A supplied Probe remains owned/closed by the caller. Reuse its run ID
         # without installing another handler or generating another experiment ID.
         probe_context = getattr(probe, "logging_context", {})
@@ -173,55 +164,10 @@ class _BaseTrainer(Trainer):
         self._reference_prepared = False
 
     def _prepare_for_training(self, max_steps, train_dataloader, resume_from_checkpoint):
-        config = self._fsdp_backend_config
-        if config is None:
-            return super()._prepare_for_training(max_steps, train_dataloader, resume_from_checkpoint)
-
-        accelerator = self.accelerator
-        plugin = accelerator.state.fsdp_plugin
-        if plugin.fsdp_version != (2 if config.mode == "FSDP2" else 1):
-            raise ValueError("KiRL FSDP mode must match TrainingArguments.fsdp_config['version'].")
-        parallelism = getattr(accelerator, "parallelism_config", None)
-        if parallelism is not None and parallelism.dp_shard_size != accelerator.num_processes:
-            raise ValueError("KiRL FSDP requires a sharding group spanning the training ranks.")
-        if plugin.cpu_ram_efficient_loading or getattr(self, "is_distributed_loading_by_transformers", False):
-            raise ValueError("KiRL FSDP requires a fully loaded policy on each rank before wrapping.")
-
-        activation_checkpointing = plugin.activation_checkpointing
-        if self._fsdp_policy is not self.model:
-            if self.optimizer is not None:
-                raise ValueError("KiRL FSDP must prepare the policy before optimizer creation.")
-            layer_names = plugin.transformer_cls_names_to_wrap or getattr(self.model, "_no_split_modules", None)
-            if not layer_names:
-                raise ValueError("Set transformer_layer_cls_to_wrap for KiRL FSDP.")
-            layer_types = {type(layer) for layer in self.model.modules() if type(layer).__name__ in layer_names}
-            context = DistributedContext(
-                rank=accelerator.process_index,
-                local_rank=accelerator.local_process_index,
-                world_size=accelerator.num_processes,
-                device=accelerator.device,
-            )
-            backend = FSDPBackend(config, context, self._probe)
-            self.model = self.model_wrapped = backend.prepare_mode(
-                self.model, layer_types,
-                activation_checkpointing=activation_checkpointing,
-                activation_offload=getattr(plugin, "activation_checkpointing_offload", False),
-            )
-            self._fsdp_policy = self.model
-
-        # The model is already sharded and checkpoint wrappers are installed.
-        # Let Trainer register the policy and prepare optimizer/checkpoint state.
-        auto_wrap_policy = plugin.auto_wrap_policy
-        plugin.auto_wrap_policy = None
-        plugin.activation_checkpointing = False
-        try:
-            prepared = super()._prepare_for_training(max_steps, train_dataloader, resume_from_checkpoint)
-        finally:
-            plugin.auto_wrap_policy = auto_wrap_policy
-            plugin.activation_checkpointing = activation_checkpointing
-        self._fsdp_policy = self.model
-        return prepared
-
+        prepare = super()._prepare_for_training
+        return self.training_backend.prepare_training(
+            self, lambda: prepare(max_steps, train_dataloader, resume_from_checkpoint)
+        )
 
     def _telemetry(self) -> dict[str, Any]:
         """Return runtime metadata and log it locally on the main process."""
@@ -250,12 +196,7 @@ class _BaseTrainer(Trainer):
         """Create the frozen reference before policy wrapping."""
         if self.reference_model is not None:
             raise RuntimeError("Reference policy has already been created.")
-        if self.is_deepspeed_enabled:
-            raise NotImplementedError(
-                "Reference policies support single device, DDP and FSDP1/FSDP2; "
-                "DeepSpeed is not implemented."
-            )
-        self.reference_model = create_reference_policy(self.model)
+        self.reference_model = self.training_backend.create_reference(self)
         self._reference_prepared = False
 
     def _prepare_reference_policy(self) -> None:
@@ -263,10 +204,7 @@ class _BaseTrainer(Trainer):
         if self.reference_model is None or self._reference_prepared:
             return
 
-        self.reference_model = prepare_reference_policy(
-            self.reference_model,
-            self.accelerator,
-        )
+        self.reference_model = self.training_backend.prepare_reference(self, self.reference_model)
         self._reference_prepared = True
 
     @contextmanager
@@ -281,57 +219,12 @@ class _BaseTrainer(Trainer):
             yield params
 
     def _bind_rollout_policy(self):
-        wrapped = self.model_wrapped
-        model = wrapped
-        if self.is_deepspeed_enabled:
-            model = wrapped.module
-        elif not self.is_fsdp_enabled or self.accelerator.state.fsdp_plugin.fsdp_version == 2:
-            model = self.accelerator.unwrap_model(wrapped, keep_torch_compile=False)
-        self._rollout_policy = (wrapped, model)
+        self._rollout_policy = (self.model_wrapped, self.training_backend.rollout_model(self))
 
     def _iter_policy_params(self):
-        """Yield full policy parameters; use _policy_params_for_rollout to consume.
-
-        FSDP1 gathering retains the wrapped root. FSDP2 gathers DTensors one
-        parameter at a time. ZeRO-3 gathers each parameter during consumption.
-        """
         if self._rollout_policy is None or self._rollout_policy[0] is not self.model_wrapped:
             self._bind_rollout_policy()
-        _, model = self._rollout_policy
-
-        if self.is_deepspeed_enabled:
-            from deepspeed import zero
-
-            for name, parameter in model.named_parameters():
-                with zero.GatheredParameters(parameter, enabled=hasattr(parameter, "ds_id")):
-                    yield name, parameter.detach()
-            return
-        if self.is_fsdp_enabled:
-            version = self.accelerator.state.fsdp_plugin.fsdp_version
-            if version == 1:
-                from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
-
-                # Do not unwrap the FSDP root before gathering its parameters.
-                if not FSDP.fsdp_modules(model):
-                    raise RuntimeError("Policy must be FSDP1-prepared before weight export.")
-                with FSDP.summon_full_params(model, writeback=False, rank0_only=False):
-                    # FSDP cleans nested wrapper names inside this context.
-                    for name, parameter in model.named_parameters():
-                        yield name.replace("_checkpoint_wrapped_module.", ""), parameter.detach()
-                return
-            if version != 2:
-                raise NotImplementedError(f"Unsupported FSDP version: {version}")
-            from torch.distributed.tensor import DTensor
-
-            for name, parameter in model.named_parameters():
-                tensor = parameter.detach()
-                if isinstance(tensor, DTensor):
-                    tensor = tensor.full_tensor()
-                yield name.replace("_checkpoint_wrapped_module.", ""), tensor
-            return
-
-        for name, parameter in model.named_parameters():
-            yield name, parameter.detach()
+        yield from self.training_backend.parameters(self, self._rollout_policy[1])
 
     def training_step(self, *args: Any, **kwargs: Any) -> torch.Tensor:
         """Attach update context without changing Trainer's loss/backward logic."""

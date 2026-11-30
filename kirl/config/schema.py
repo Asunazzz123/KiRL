@@ -70,7 +70,7 @@ class GenerationSchema:
 @dataclass
 class RolloutSchema:
     backend: str = "vllm_ipc"
-    gpu_memory_utilization: float = MISSING
+    gpu_memory_utilization: float | None = None
     tensor_parallel_size: int = 1
     max_model_len: int | None = None
     max_num_seqs: int | None = None

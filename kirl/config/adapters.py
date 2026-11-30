@@ -37,7 +37,7 @@ class TrainConfig:
     algo_config: dict[str, Any]
     generation_config: dict[str, Any]
     generation: GenerationConfig
-    rollout: VLLMBackendConfig
+    rollout: VLLMBackendConfig | None
     profiler: ProfilerSettings
     optimizer_cls_and_kwargs: tuple | None = None
     ipc_options: dict[str, Any] = field(default_factory=dict)
@@ -170,17 +170,18 @@ def resolve_train_config(
             raise ValueError("Use FSDP activation_checkpointing or gradient_checkpointing, not both")
     elif engine["cpu_offload"] or engine["sharding_strategy"] is not None:
         raise ValueError("DDP cannot use FSDP sharding_strategy or cpu_offload")
-    _number("rollout.gpu_memory_utilization", rollout["gpu_memory_utilization"])
-    if rollout["gpu_memory_utilization"] > 1:
-        raise ValueError("rollout.gpu_memory_utilization must be <= 1")
-    _integer("rollout.tensor_parallel_size", rollout["tensor_parallel_size"])
-    if rollout["tensor_parallel_size"] != 1:
-        raise ValueError("The rank-local CUDA IPC training backend requires tensor_parallel_size=1")
-    for name in ("max_model_len", "max_num_seqs", "max_num_batched_tokens"):
-        if rollout[name] is not None:
-            _integer(f"rollout.{name}", rollout[name])
-    if rollout["max_model_len"] is not None and generation["max_new_tokens"] >= rollout["max_model_len"]:
-        raise ValueError("rollout.max_model_len must leave room for prompt tokens")
+    if algo["name"] != "sft":
+        _number("rollout.gpu_memory_utilization", rollout["gpu_memory_utilization"])
+        if rollout["gpu_memory_utilization"] > 1:
+            raise ValueError("rollout.gpu_memory_utilization must be <= 1")
+        _integer("rollout.tensor_parallel_size", rollout["tensor_parallel_size"])
+        if rollout["tensor_parallel_size"] != 1:
+            raise ValueError("The rank-local CUDA IPC training backend requires tensor_parallel_size=1")
+        for name in ("max_model_len", "max_num_seqs", "max_num_batched_tokens"):
+            if rollout[name] is not None:
+                _integer(f"rollout.{name}", rollout[name])
+        if rollout["max_model_len"] is not None and generation["max_new_tokens"] >= rollout["max_model_len"]:
+            raise ValueError("rollout.max_model_len must leave room for prompt tokens")
     if dataset["max_samples"] is not None:
         _number("dataset.max_samples", dataset["max_samples"])
     if dataset["difficulty_filter"] is not None:
@@ -265,7 +266,7 @@ def resolve_train_config(
     generation_output = GenerationConfig(
         **generation_config, num_return_sequences=algo["group_size"], return_logprobs=True
     )
-    rollout_config = VLLMBackendConfig(
+    rollout_config = None if algo["name"] == "sft" else VLLMBackendConfig(
         **{key: value for key, value in rollout.items() if key != "backend"},
         model=engine["model_id"], dtype=engine["compute_dtype"], seed=values["seed"],
     )

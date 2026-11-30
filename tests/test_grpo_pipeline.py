@@ -9,7 +9,7 @@ import torch
 from kirl.algorithms.grpo import GRPOTrainer
 from kirl.config import resolve_train_config
 from kirl.datasets import BaseDataset
-from kirl.pipeline import train as pipeline
+from kirl.pipeline import train_grpo as pipeline
 from kirl.profiler import NullProbe
 from tests.test_fsdp_reference import RecordingBackend, _length_reward, _model, _tokenizer
 
