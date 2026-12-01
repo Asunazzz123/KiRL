@@ -1,0 +1,43 @@
+"""Stage 6: preserve Qwen experiment configuration and SFT provenance boundaries."""
+import json
+
+import pytest
+
+pytest.importorskip("transformers")
+from examples.qwen35_rl.training import experiment_config, require_sft_export
+
+
+@pytest.mark.parametrize("mode", ["fullgpu", "cpu-offload"])
+def test_recipe_optimizer_placement_does_not_offload_fsdp_parameters(tmp_path, mode):
+    config = experiment_config("qwen-source", tmp_path, 2, 1e-6, mode)
+    assert config.training_args["fsdp_config"]["version"] == 2
+    assert config.resolved["engine"]["param_dtype"] == "bfloat16"
+    assert config.training_args["fsdp_config"]["cpu_offload"] is False
+    assert config.training_args["fsdp_config"]["transformer_layer_cls_to_wrap"] == ["Qwen3_5DecoderLayer"]
+    assert "offload" not in config.training_args["fsdp"].split()
+    if mode == "fullgpu":
+        assert config.optimizer_cls_and_kwargs is None
+        assert config.training_args["optim"] == "adamw_torch"
+    else:
+        assert config.optimizer_cls_and_kwargs[1]["cpu_ratio"] == 1.0
+        assert config.optimizer_cls_and_kwargs[1]["sub_group_size"] == 16_000_000
+    assert config.rollout.max_model_len == 1024
+    assert config.ipc_options["allowed_missing_prefixes"] == ("model.visual.",)
+
+
+@pytest.mark.parametrize("stage", ["sft", "grpo"])
+def test_recipe_preserves_one_epoch_mode(tmp_path, stage):
+    config = experiment_config("qwen-source", tmp_path, -1, 1e-6, "fullgpu", stage=stage)
+    assert config.training_args["max_steps"] == -1
+    assert config.training_args["num_train_epochs"] == 1
+
+
+def test_sft_manifest_requires_matching_run_optimizer_and_stage(tmp_path):
+    manifest = {"run_id": "run-a", "optimizer": "fullgpu", "stage": "sft", "steps": 2}
+    path = tmp_path / "kirl-stage.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    require_sft_export(tmp_path, "run-a", "fullgpu")
+    for changed in ({"run_id": "run-b"}, {"optimizer": "cpu-offload"}, {"stage": "rl"}):
+        path.write_text(json.dumps({**manifest, **changed}), encoding="utf-8")
+        with pytest.raises(ValueError, match="does not belong"):
+            require_sft_export(tmp_path, "run-a", "fullgpu")

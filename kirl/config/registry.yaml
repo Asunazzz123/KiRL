@@ -4,6 +4,6 @@
 algo:        [grpo, ppo, dpo, sft]
 engine:      [ddp, fsdp]
 dataset:     [gsm8k, math]
-rollout:     [vllm]
+rollout:     [vllm_ipc, vllm]
 reward:      [gsm8k_reward, math_reward, external_model]
 checkpoint:  [grpo, ppo, dpo, sft]

@@ -5,6 +5,7 @@ defaults:
   - algo: grpo
   - dataset: gsm8k_qwen
   - engine: ddp_qwen4b
+  - optimizer: native
   - profiler: default
   - rollout: vllm
   - _self_
@@ -39,6 +40,6 @@ generation:
   do_sample: true
 
 rollout:
-  backend: vllm
+  backend: vllm_ipc
   gpu_memory_utilization: 0.6
   tensor_parallel_size: 1

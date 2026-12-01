@@ -5,6 +5,7 @@ defaults:
   - algo: sft
   - dataset: gsm8k_qwen
   - engine: ddp_qwen4b
+  - optimizer: native
   - profiler: default
   - rollout: vllm
   - _self_

@@ -8,6 +8,7 @@ from ..datasets import BaseDataset
 def load_gsm8k(
     path: str,
     *,
+    full_answer: bool = False,
     prompt_template_path: str | None = None,
 ) -> BaseDataset:
     """Load a GSM8K JSONL file into a BaseDataset.
@@ -37,7 +38,7 @@ def load_gsm8k(
             samples.append({
                 "sample_id": str(len(samples)),
                 "prompt": prompt,
-                "solution": answer.strip(),
+                "solution": raw["answer"] if full_answer else answer.strip(),
             })
 
     return BaseDataset(samples)

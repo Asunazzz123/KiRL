@@ -10,7 +10,7 @@ from transformers import AutoTokenizer, TrainerCallback
 from kirl.algorithms.sft import SFTTrainer
 from kirl.datasets import BaseDataset
 from kirl.profiler import ProfilerConfig, create_probe
-from .training import export_model, load_model, optimizer_kwargs, training_args
+from .training import export_model, experiment_config, load_model, optimizer_kwargs, training_args
 
 
 class SFTTiming(TrainerCallback):
@@ -59,24 +59,32 @@ def main():
                              attention_mask=[1] * len(ids)))
     if len(rows) < 2:
         raise ValueError("Insufficient SFT samples")
-    with create_probe(ProfilerConfig(mode="basic", all_ranks=True, output_dir=str(args.output / "profile")),
-                      run_id="sft", rank=rank, algorithm="sft") as probe:
-        trainer = SFTTrainer(load_model(args.model), BaseDataset(rows),
-                             args=training_args(args.checkpoint, args.steps, 1e-5),
-                             processing_class=tokenizer, probe=probe,
-                             **optimizer_kwargs(args.optimizer, 1e-5))
-        timing = SFTTiming(probe)
-        trainer.add_callback(timing)
-        try:
-            result = trainer.train()
-        finally:
-            timing.close()
-        if not torch.isfinite(torch.tensor(result.training_loss)):
-            raise FloatingPointError("SFT loss is not finite")
-        export_model(trainer, args.checkpoint, args.run_id, args.optimizer, "sft")
-        if rank == 0:
-            (args.output / "result.json").write_text(json.dumps(result.metrics, indent=2))
-    torch.distributed.destroy_process_group()
+    # Stage 5: SFT stays a recipe, sharing configuration and HF export with GRPO.
+    config = experiment_config(args.model, args.checkpoint, args.steps, 1e-5,
+                               args.optimizer, stage="sft")
+    group_was_initialized = torch.distributed.is_initialized()
+    try:
+        with create_probe(ProfilerConfig(mode="basic", all_ranks=True, output_dir=str(args.output / "profile")),
+                          run_id="sft", rank=rank, algorithm="sft") as probe:
+            trainer = SFTTrainer(load_model(args.model), BaseDataset(rows),
+                                 args=training_args(config),
+                                 processing_class=tokenizer, probe=probe,
+                                 **optimizer_kwargs(config))
+            timing = SFTTiming(probe)
+            trainer.add_callback(timing)
+            try:
+                result = trainer.train()
+            finally:
+                timing.close()
+            if not torch.isfinite(torch.tensor(result.training_loss)):
+                raise FloatingPointError("SFT loss is not finite")
+            export_model(trainer, args.checkpoint, args.run_id, args.optimizer, "sft")
+            if trainer.is_world_process_zero():
+                args.output.mkdir(parents=True, exist_ok=True)
+                (args.output / "result.json").write_text(json.dumps(result.metrics, indent=2), encoding="utf-8")
+    finally:
+        if not group_was_initialized and torch.distributed.is_initialized():
+            torch.distributed.destroy_process_group()
 
 
 if __name__ == "__main__":

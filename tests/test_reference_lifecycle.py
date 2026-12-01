@@ -96,15 +96,16 @@ def test_unprepared_reference_fails_before_rollout():
 
 
 def test_reference_preparation_is_idempotent(monkeypatch):
-    from kirl.algorithms import base
+    from kirl.distributed.training_backend import TrainingBackend
+    from kirl.distributed import training_backend as backend_module
 
     raw, prepared = object(), object()
     calls = []
     def prepare(ref, accelerator):
         calls.append((ref, accelerator))
         return prepared
-    monkeypatch.setattr(base, "prepare_reference_policy", prepare)
-    trainer = SimpleNamespace(reference_model=raw, _reference_prepared=False, accelerator=object())
+    monkeypatch.setattr(backend_module, "prepare_reference_policy", prepare)
+    trainer = SimpleNamespace(training_backend=TrainingBackend(), reference_model=raw, _reference_prepared=False, accelerator=object())
     _BaseTrainer._prepare_reference_policy(trainer)
     _BaseTrainer._prepare_reference_policy(trainer)
     assert len(calls) == 1 and calls[0][0] is raw

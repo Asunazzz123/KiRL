@@ -18,7 +18,7 @@ from transformers import (
 from ..utils.logging import Log
 from ..datasets import BaseDataset
 from ..profiler import NullProbe, Probe
-from ..distributed.ref_policy import create_reference_policy, prepare_reference_policy
+from ..distributed.training_backend import TrainingBackend
 
 RewardFunc: TypeAlias = Callable[..., "list[float | None]"]
 
@@ -76,6 +76,10 @@ class RolloutWeightSyncCallback(TrainerCallback):
     def __init__(self,trainer:_BaseTrainer):
         self.trainer = trainer
 
+    def on_train_begin(self, args, state, control, **kwargs):
+        self.trainer._bind_rollout_policy()
+        return control
+
     def on_step_end(self, args, state, control, **kwargs):
         if self.trainer.accelerator.optimizer_step_was_skipped:
             return control
@@ -125,6 +129,7 @@ class _BaseTrainer(Trainer):
             *args: Any,
             run_id: str | None = None,
             probe: Probe | NullProbe | None = None,
+            training_backend: TrainingBackend | None = None,
             **kwargs: Any
         ) -> None:
         # Allocate before Trainer initialization so subclass hooks can use it.
@@ -137,7 +142,10 @@ class _BaseTrainer(Trainer):
             probe if probe is not None else NullProbe()
         )
         self._evaluating = False
+        self.training_backend = training_backend if training_backend is not None else TrainingBackend()
+        self._rollout_policy = None
         super().__init__(*args, **kwargs)
+        self.training_backend.validate(self)
         # A supplied Probe remains owned/closed by the caller. Reuse its run ID
         # without installing another handler or generating another experiment ID.
         probe_context = getattr(probe, "logging_context", {})
@@ -155,6 +163,11 @@ class _BaseTrainer(Trainer):
         self.reference_model: torch.nn.Module | None = None
         self._reference_prepared = False
 
+    def _prepare_for_training(self, max_steps, train_dataloader, resume_from_checkpoint):
+        prepare = super()._prepare_for_training
+        return self.training_backend.prepare_training(
+            self, lambda: prepare(max_steps, train_dataloader, resume_from_checkpoint)
+        )
 
     def _telemetry(self) -> dict[str, Any]:
         """Return runtime metadata and log it locally on the main process."""
@@ -183,12 +196,7 @@ class _BaseTrainer(Trainer):
         """Create the frozen reference before policy wrapping."""
         if self.reference_model is not None:
             raise RuntimeError("Reference policy has already been created.")
-        if self.is_deepspeed_enabled:
-            raise NotImplementedError(
-                "Reference policies support single device, DDP and FSDP1/FSDP2; "
-                "DeepSpeed is not implemented."
-            )
-        self.reference_model = create_reference_policy(self.model)
+        self.reference_model = self.training_backend.create_reference(self)
         self._reference_prepared = False
 
     def _prepare_reference_policy(self) -> None:
@@ -196,10 +204,7 @@ class _BaseTrainer(Trainer):
         if self.reference_model is None or self._reference_prepared:
             return
 
-        self.reference_model = prepare_reference_policy(
-            self.reference_model,
-            self.accelerator,
-        )
+        self.reference_model = self.training_backend.prepare_reference(self, self.reference_model)
         self._reference_prepared = True
 
     @contextmanager
@@ -213,47 +218,13 @@ class _BaseTrainer(Trainer):
         with closing(self._iter_policy_params()) as params:
             yield params
 
+    def _bind_rollout_policy(self):
+        self._rollout_policy = (self.model_wrapped, self.training_backend.rollout_model(self))
+
     def _iter_policy_params(self):
-        """Yield full policy parameters; use _policy_params_for_rollout to consume.
-
-        FSDP1 gathering retains the wrapped root. FSDP2 gathers DTensors one
-        parameter at a time. DeepSpeed export is intentionally unsupported.
-        """
-        def original_name(name):
-            # Recursive named_parameters() exposes activation-checkpoint wrappers.
-            return name.replace("_checkpoint_wrapped_module.", "")
-
-        if self.is_deepspeed_enabled:
-            raise NotImplementedError("DeepSpeed rollout weight export is not implemented.")
-        model = self.model_wrapped
-        if self.is_fsdp_enabled:
-            version = self.accelerator.state.fsdp_plugin.fsdp_version
-            if version == 1:
-                from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
-
-                # Do not unwrap the FSDP root before gathering its parameters.
-                if not FSDP.fsdp_modules(model):
-                    raise RuntimeError("Policy must be FSDP1-prepared before weight export.")
-                with FSDP.summon_full_params(model, writeback=False, rank0_only=False):
-                    # FSDP cleans nested wrapper names inside this context.
-                    for name, parameter in model.named_parameters():
-                        yield original_name(name), parameter.detach()
-                return
-            if version != 2:
-                raise NotImplementedError(f"Unsupported FSDP version: {version}")
-            from torch.distributed.tensor import DTensor
-
-            model = self.accelerator.unwrap_model(model, keep_torch_compile=False)
-            for name, parameter in model.named_parameters():
-                tensor = parameter.detach()
-                if isinstance(tensor, DTensor):
-                    tensor = tensor.full_tensor()
-                yield original_name(name), tensor
-            return
-
-        model = self.accelerator.unwrap_model(model, keep_torch_compile=False)
-        for name, parameter in model.named_parameters():
-            yield original_name(name), parameter.detach()
+        if self._rollout_policy is None or self._rollout_policy[0] is not self.model_wrapped:
+            self._bind_rollout_policy()
+        yield from self.training_backend.parameters(self, self._rollout_policy[1])
 
     def training_step(self, *args: Any, **kwargs: Any) -> torch.Tensor:
         """Attach update context without changing Trainer's loss/backward logic."""
