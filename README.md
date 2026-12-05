@@ -38,14 +38,18 @@ KiRL/
 │   ├── distributed/             # Distributed utilities
 │   │   ├── context.py          # DistributedContext: torchrun, barrier, all_reduce…
 │   │   ├── fsdp_config.py      # FSDPConfig dataclass
-│   │   └── fsdp_backend.py     # FSDPBackend: FSDP1/FSDP2 wrapping + probe hooks
+│   │   ├── fsdp_backend.py     # FSDPBackend: FSDP1/FSDP2 wrapping + probe hooks
+│   │   └── ref_policy.py       # create_reference_policy / prepare_reference_policy
 │   ├── engine/                  # Engine core
 │   │   ├── checkpoint.py       # Trainer checkpoint integration and RL metadata
 │   │   ├── optim.py            # HybridDeviceOptimizer: synchronous CPU/device updates
 │   │   └── inference/
 │   │       ├── base.py         # GenerationBackend ABC, GenerationConfig, GenerationOutput
 │   │       ├── vllm_config.py  # VLLMBackendConfig dataclass
-│   │       └── vllm_engine.py  # vLLMEngine: generate, weight_sync, server mode
+│   │       ├── vllm_engine.py  # vLLMEngine: generate, weight_sync, server mode
+│   │       ├── cuda_ipc.py     # CUDA IPC weight buffer packing and export/import
+│   │       ├── vllm_ipc.py     # VLLMIPCBackend: rank-local vLLM subprocess + CUDA IPC sync
+│   │       └── vllm_ipc_worker.py  # Isolated worker process launched by VLLMIPCBackend
 │   ├── pipeline/                # Training/inference pipeline
 │   │   ├── train.py            # Training loop (stub)
 │   │   ├── evaluate.py         # Evaluation loop
@@ -78,13 +82,8 @@ KiRL/
 ### Installation
 
 ```bash
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install transformers datasets hydra-core wandb
+# Install dependencies with uv
+uv sync
 ```
 
 ### Validate a GRPO Configuration
@@ -131,6 +130,12 @@ ProfilerSettings (Hydra adapter)
 ### Inference
 
 `vLLMEngine` runs in two modes: embedded (`from_config` → `LLM(...)`) or server (`start_client` launches `vllm.entrypoints.openai.api_server` as a subprocess and connects an OpenAI-compatible client). `generate()` returns `list[GenerationOutput]` with per-token logprobs, consumed directly by the GRPO rollout loop. `update_weight()` loads updated policy weights into the embedded engine.
+
+`VLLMIPCBackend` (in `kirl/engine/inference/vllm_ipc.py`) launches one TP=1 vLLM worker subprocess per trainer rank on the rank's own CUDA device. After each successful optimizer update, `cuda_ipc.py` packs the sharded parameters into bounded chunk buffers, exports them with CUDA IPC handles, and the worker reconstructs the tensors in place — a rank-local, zero-copy weight publication path measured at ~0.39 s mean for a 4B model (see the [experiment report](docs/qwen35-4b-grpo-h20.md)).
+
+### Reference Policy
+
+`kirl/distributed/ref_policy.py` provides `create_reference_policy` (deep-copy and freeze an unwrapped, materialized model, with validation rejecting DDP/FSDP-wrapped, DTensor, or meta-device inputs) and `prepare_reference_policy` (placement through Accelerate). The frozen reference feeds the KL term in the GRPO loss.
 
 ### Algorithm Loss Kernels
 
@@ -222,24 +227,37 @@ reward:  [gsm8k_reward, math_reward, external_model]
 | `DistributedContext` | ✅ Complete |
 | `FSDPBackend` (FSDP1 + FSDP2) | ✅ Complete |
 | `vLLMEngine` (embedded + server mode) | ✅ Complete |
+| `VLLMIPCBackend` + `cuda_ipc.py` (rank-local CUDA IPC weight sync) | ✅ Complete |
+| `create_reference_policy` / `prepare_reference_policy` | ✅ Complete |
 | Profiler (`Probe`, `JsonlSink`, `build_report`) | ✅ Complete |
 | Loss kernels (`core_algo.py`) | ✅ Complete |
 | `math_accuracy_reward` | ✅ Complete |
+| `HybridDeviceOptimizer` (synchronous CPU/GPU optimizer placement) | ✅ Complete |
+| `GRPOTrainer` | ✅ Online rollout, policy loss, KL ref, post-update weight sync |
+| Checkpoint management | ✅ Trainer integration and RL metadata |
 | GSM8K dataset (raw text loader) | 🟡 Partial — tokenization / collate_fn missing |
-| `GRPOTrainer` | Online rollout, policy loss and post-update weight sync implemented |
 | `SFTTrainer` | 🟡 In progress |
 | Training loop (`pipeline/train.py`) | 🔴 Stub |
-| `gsm8k_reward` | 🔴 Missing |
-| Checkpoint management | Trainer integration and RL metadata |
 | MATH dataset | 🔴 Stub |
 | PPO / DPO trainers | 🔴 Stub |
 
 See [TODO.md](TODO.md) for the full milestone roadmap.
 
+## Experiment Results
+
+### Qwen3.5-4B-Base GRPO on GSM8K (2× H20)
+
+Direct GRPO from Base raised greedy test accuracy from **75.06% → 88.48%** in 300 optimizer updates using FSDP2, GPU AdamW, and CUDA IPC weight publication to two rank-local vLLM replicas. Total trainer wall time: **1 h 39 min 35 s**; mean update time: **19.46 s** (rollout: 87.8% of that). CUDA IPC weight publication took **~0.39 s** mean per update.
+
+See [docs/qwen35-4b-grpo-h20.md](docs/qwen35-4b-grpo-h20.md) for the full training curves, runtime profile, and per-checkpoint accuracy table.
+
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) - Detailed architecture design
 - [TODO.md](TODO.md) - Implementation roadmap with milestones
+- [docs/hydra_config.md](docs/hydra_config.md) - Hydra field guide for training configuration
+- [docs/kirl_profiler.md](docs/kirl_profiler.md) - Profiler usage and report format
+- [docs/qwen35-4b-grpo-h20.md](docs/qwen35-4b-grpo-h20.md) - Qwen3.5-4B GRPO experiment on 2× H20
 
 ## References
 
