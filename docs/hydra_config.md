@@ -13,7 +13,7 @@
 | engine | fsdp | 可切换 ddp，影响 Trainer 分布式参数 |
 | optimizer | native | 可切换 hybrid，使适配器生成可注入 Trainer 的混合设备优化器 |
 | rollout | vllm | 控制推理引擎资源和并行设置 |
-| profiler | default | 控制采集范围、输出和后端选项 |
+| profiler | default | 默认关闭。`profiler=nsight` 对所有 rank 启用第 3 次更新的 NVTX 标记，默认由 rank 0 触发外部 [Nsight Systems 采集](kirl_profiler.md#nsight-systems) |
 
 查看组合后的字段和值（只执行 Hydra 组合）：
 

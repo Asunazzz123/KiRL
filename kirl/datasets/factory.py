@@ -11,6 +11,7 @@ from .gsm8k import load_gsm8k
 _LOADERS: dict[str, Any] = {
     "gsm8k": lambda cfg, split: load_gsm8k(
         cfg[f"{split}_path"],
+        full_answer=cfg.get("full_answer", False),
         prompt_template_path=cfg.get("prompt_template_path"),
     ),
 }

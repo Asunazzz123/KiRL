@@ -38,21 +38,26 @@ KiRL/
 │   ├── distributed/             # Distributed utilities
 │   │   ├── context.py          # DistributedContext: torchrun, barrier, all_reduce…
 │   │   ├── fsdp_config.py      # FSDPConfig dataclass
-│   │   └── fsdp_backend.py     # FSDPBackend: FSDP1/FSDP2 wrapping + probe hooks
+│   │   ├── fsdp_backend.py     # FSDPBackend: FSDP1/FSDP2 wrapping + probe hooks
+│   │   └── ref_policy.py       # create_reference_policy / prepare_reference_policy
 │   ├── engine/                  # Engine core
 │   │   ├── checkpoint.py       # Trainer checkpoint integration and RL metadata
 │   │   ├── optim.py            # HybridDeviceOptimizer: synchronous CPU/device updates
 │   │   └── inference/
 │   │       ├── base.py         # GenerationBackend ABC, GenerationConfig, GenerationOutput
 │   │       ├── vllm_config.py  # VLLMBackendConfig dataclass
-│   │       └── vllm_engine.py  # vLLMEngine: generate, weight_sync, server mode
+│   │       ├── vllm_engine.py  # vLLMEngine: generate, weight_sync, server mode
+│   │       ├── cuda_ipc.py     # CUDA IPC weight buffer packing and export/import
+│   │       ├── vllm_ipc.py     # VLLMIPCBackend: rank-local vLLM subprocess + CUDA IPC sync
+│   │       └── vllm_ipc_worker.py  # Isolated worker process launched by VLLMIPCBackend
 │   ├── pipeline/                # Training/inference pipeline
-│   │   ├── train.py            # Training loop (stub)
+│   │   ├── train.py            # Task execution, stage handoff and artifacts
 │   │   ├── evaluate.py         # Evaluation loop
 │   │   └── rewards.py          # Reward function exports
 │   ├── profiler/                # Non-blocking observation layer
 │   │   ├── basic_profiler.py   # ProfilerConfig (off/basic/sampled/trace)
 │   │   ├── fsdp_profiler.py    # TorchProfilerAdapter → chrome trace
+│   │   ├── nsight_profiler.py  # Nsight Systems capture control + NVTX
 │   │   ├── vllm_profiler.py    # VLLMProfilerAdapter → vLLM start/stop_profile
 │   │   ├── probe.py            # Probe / NullProbe / create_probe
 │   │   ├── records.py          # MetricRecord, StageRecord, TraceArtifact
@@ -78,22 +83,55 @@ KiRL/
 ### Installation
 
 ```bash
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install transformers datasets hydra-core wandb
+# Install dependencies with uv
+uv sync
 ```
 
-### Validate a GRPO Configuration
+### Task recipes
+
+KiRL composes a task YAML and runs its SFT, GRPO and evaluation stages in the specified order.
+Run the Qwen3.5 GSM8K recipe on two GPUs from the repository root:
 
 ```bash
-uv run python -m examples.train_grpo_gsm8k engine=fsdp optimizer=hybrid engine.optimizer=adamw
+uv run torchrun --standalone --nproc-per-node=2 -m kirl.pipeline run configs/task_gsm8k.yaml \
+  shared.dataset.train_path=/data/train.jsonl shared.dataset.eval_path=/data/test.jsonl \
+  +stages.grpo.config.ipc.worker_python=/opt/vllm/bin/python
+uv run python -m kirl.pipeline report "outputs/qwen35_gsm8k_grpo/$RUN_ID"
 ```
 
-This entry point writes `resolved_config.yaml`. To run training, construct a `GRPOTrainer` with a dataset, reward function and generation backend, then call `train()`.
+Set `RUN_ID` to the directory name printed by the training command. The input files contain one GSM8K question and answer per line. Set `shared.engine.model_id`
+to a Hub ID or local weights directory. For a single process use `python -m kirl.pipeline run`.
+Put common settings under `shared` and stage-specific overrides under `stages.<name>.config`.
+The training stages accept the existing engine, optimizer, algorithm, generation and rollout
+config groups. `batch_size` counts prompts per rank per GRPO microbatch. Each prompt generates
+`algo.group_size` completions. Evaluation has its own generation settings.
+
+For SFT followed by GRPO, set `order: [sft, grpo]`, define both stages, and set
+`stages.grpo.config.engine.model_id` to `artifact:sft/final` or `artifact:sft/best`.
+Task SFT supervises the full GSM8K answer. The evaluator scores the final number after
+`####`. A stage with `kind: evaluate` can also evaluate an existing model independently.
+
+Each run writes `task.yaml`, resolved stage configs and a `manifest.json` under
+`output.root/<task>/<run_id>/`. Each stage has `checkpoints/` for Trainer resume state,
+`models/` for loadable exports, `metrics/` for step histories, `profile/` for traces
+and `logs/` for rank logs. To use another disk, set e.g. `output.roots.checkpoints`
+or `output.roots.models`. The override retains task, run and stage directories.
+Input paths and relative output roots resolve from the launch directory.
+
+`evaluation.every_steps` exports candidate weights at that interval and includes the final
+model. After training releases its workers, the evaluator scores those exports with the
+configured generation settings. The manifest records every score and points `best` at the
+highest accuracy export, choosing the earliest step on ties. Set `save_interval` separately
+for resumable checkpoints. The offline report command reads metrics and profiles without
+loading model weights.
+
+### Inspect the GRPO configuration
+
+```bash
+uv run python -m examples.train_grpo_gsm8k --cfg job engine=fsdp optimizer=hybrid engine.optimizer=adamw
+```
+
+This command prints the Hydra configuration. Omit `--cfg job` to run the GSM8K training recipe with the configured model and dataset.
 
 ## Architecture Highlights
 
@@ -111,6 +149,7 @@ A five-layer, non-blocking observation system:
 ProfilerSettings (Hydra adapter)
     ├── ProfilerConfig      →  Probe / NullProbe
     ├── TorchProfilerConfig →  TorchProfilerAdapter  (chrome trace)
+    ├── NsightProfilerConfig → NsightProfilerAdapter (external nsys session)
     └── VLLMProfilerConfig  →  VLLMProfilerAdapter   (injected engine)
                                      ↓
                               Probe.iteration() / .stage() / .metric()
@@ -122,7 +161,7 @@ ProfilerSettings (Hydra adapter)
                               build_report() → RunReport (JSON)
 ```
 
-`create_probe()` returns `NullProbe` for unselected ranks — same interface, zero overhead. Both `FSDPBackend` and `vLLMEngine` accept a `probe=` kwarg and wrap their critical sections (`fsdp.wrap`, `rollout`) with `probe.stage(...)`.
+`create_probe()` returns `NullProbe` for unselected ranks. Pass the full `ProfilerSettings` to mount global adapters. SFT and GRPO drive one window per Trainer update, including gradient accumulation and GRPO weight publication. See [Nsight Systems profiling](docs/kirl_profiler.md#nsight-systems) for a single-node `nsys profile` command and rank selection.
 
 ### Distributed
 
@@ -131,6 +170,12 @@ ProfilerSettings (Hydra adapter)
 ### Inference
 
 `vLLMEngine` runs in two modes: embedded (`from_config` → `LLM(...)`) or server (`start_client` launches `vllm.entrypoints.openai.api_server` as a subprocess and connects an OpenAI-compatible client). `generate()` returns `list[GenerationOutput]` with per-token logprobs, consumed directly by the GRPO rollout loop. `update_weight()` loads updated policy weights into the embedded engine.
+
+`VLLMIPCBackend` (in `kirl/engine/inference/vllm_ipc.py`) launches one TP=1 vLLM worker subprocess per trainer rank on the rank's own CUDA device. After each successful optimizer update, `cuda_ipc.py` packs the sharded parameters into bounded chunk buffers, exports them with CUDA IPC handles, and the worker reconstructs the tensors in place — a rank-local, zero-copy weight publication path measured at ~0.39 s mean for a 4B model (see the [experiment report](docs/qwen35-4b-grpo-h20.md)).
+
+### Reference Policy
+
+`kirl/distributed/ref_policy.py` provides `create_reference_policy` (deep-copy and freeze an unwrapped, materialized model, with validation rejecting DDP/FSDP-wrapped, DTensor, or meta-device inputs) and `prepare_reference_policy` (placement through Accelerate). The frozen reference feeds the KL term in the GRPO loss.
 
 ### Algorithm Loss Kernels
 
@@ -222,24 +267,37 @@ reward:  [gsm8k_reward, math_reward, external_model]
 | `DistributedContext` | ✅ Complete |
 | `FSDPBackend` (FSDP1 + FSDP2) | ✅ Complete |
 | `vLLMEngine` (embedded + server mode) | ✅ Complete |
+| `VLLMIPCBackend` + `cuda_ipc.py` (rank-local CUDA IPC weight sync) | ✅ Complete |
+| `create_reference_policy` / `prepare_reference_policy` | ✅ Complete |
 | Profiler (`Probe`, `JsonlSink`, `build_report`) | ✅ Complete |
 | Loss kernels (`core_algo.py`) | ✅ Complete |
 | `math_accuracy_reward` | ✅ Complete |
+| `HybridDeviceOptimizer` (synchronous CPU/GPU optimizer placement) | ✅ Complete |
+| `GRPOTrainer` | ✅ Online rollout, policy loss, KL ref, post-update weight sync |
+| Checkpoint management | ✅ Trainer integration and RL metadata |
 | GSM8K dataset (raw text loader) | 🟡 Partial — tokenization / collate_fn missing |
-| `GRPOTrainer` | Online rollout, policy loss and post-update weight sync implemented |
 | `SFTTrainer` | 🟡 In progress |
 | Training loop (`pipeline/train.py`) | 🔴 Stub |
-| `gsm8k_reward` | 🔴 Missing |
-| Checkpoint management | Trainer integration and RL metadata |
 | MATH dataset | 🔴 Stub |
 | PPO / DPO trainers | 🔴 Stub |
 
 See [TODO.md](TODO.md) for the full milestone roadmap.
 
+## Experiment Results
+
+### Qwen3.5-4B-Base GRPO on GSM8K (2× H20)
+
+Direct GRPO from Base raised greedy test accuracy from **75.06% → 88.48%** in 300 optimizer updates using FSDP2, GPU AdamW, and CUDA IPC weight publication to two rank-local vLLM replicas. Total trainer wall time: **1 h 39 min 35 s**; mean update time: **19.46 s** (rollout: 87.8% of that). CUDA IPC weight publication took **~0.39 s** mean per update.
+
+See [docs/qwen35-4b-grpo-h20.md](docs/qwen35-4b-grpo-h20.md) for the full training curves, runtime profile, and per-checkpoint accuracy table.
+
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) - Detailed architecture design
 - [TODO.md](TODO.md) - Implementation roadmap with milestones
+- [docs/hydra_config.md](docs/hydra_config.md) - Hydra field guide for training configuration
+- [docs/kirl_profiler.md](docs/kirl_profiler.md) - Profiler usage and report format
+- [docs/qwen35-4b-grpo-h20.md](docs/qwen35-4b-grpo-h20.md) - Qwen3.5-4B GRPO experiment on 2× H20
 
 ## References
 

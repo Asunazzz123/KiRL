@@ -9,6 +9,7 @@ from transformers import PreTrainedModel, TrainingArguments, PreTrainedTokenizer
 from .base import _BaseTrainer
 from ..datasets import BaseDataset
 from ..distributed.fsdp_config import FSDPConfig
+from ..distributed.training_backend import TrainingBackend
 from ..utils.logging import Log
 from ..profiler.probe import Probe, NullProbe
 
@@ -40,6 +41,7 @@ class SFTTrainer(_BaseTrainer):
         optimizer_cls_and_kwargs=None,
         data_collator=None,
         fsdp_backend_config: FSDPConfig | None = None,
+        training_backend: TrainingBackend | None = None,
     ) -> None:
         args = self._validate_config(args, algo_config)
         self.algo_config = {**self._ALGO_DEFAULTS, **(algo_config or {})}
@@ -72,6 +74,7 @@ class SFTTrainer(_BaseTrainer):
             **({"optimizer_cls_and_kwargs": optimizer_cls_and_kwargs} if optimizer_cls_and_kwargs else {}),
             probe=probe,
             fsdp_backend_config=fsdp_backend_config,
+            training_backend=training_backend,
         )
 
     @classmethod

@@ -37,6 +37,10 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["kirl*"]
 
+# Stage 6: installed callers need the same registry as source-checkout callers.
+[tool.setuptools.package-data]
+"kirl.config" = ["registry.yaml"]
+
 [tool.black]
 line-length = 120
 target-version = ["py310"]

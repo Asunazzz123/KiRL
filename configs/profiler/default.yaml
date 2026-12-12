@@ -10,6 +10,11 @@ global:
   max_pending_records: 1024
   batch_size: 64
 
+nsight:
+  enabled: false
+  capture_rank: 0
+  report_dir: ""
+
 torch:
   # For NVIDIA FSDP validation use [cpu, cuda]. CPU is locally testable.
   activities: [cpu]

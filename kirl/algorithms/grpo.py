@@ -10,6 +10,7 @@ from .core_algo import compute_grpo_policy_loss
 from .base import _BaseTrainer, RewardFunc, RolloutData, RolloutWeightSyncCallback, ReferencePolicyCallback
 from ..engine.inference.base import GenerationBackend, GenerationConfig
 from ..distributed.fsdp_config import FSDPConfig
+from ..distributed.training_backend import TrainingBackend
 from ..datasets import BaseDataset, RLDataCollator
 from ..utils.logging import Log
 from ..profiler.probe import NullProbe, Probe
@@ -49,6 +50,7 @@ class GRPOTrainer(_BaseTrainer):
         optimizer_cls_and_kwargs=None,
         data_collator=None,
         fsdp_backend_config: FSDPConfig | None = None,
+        training_backend: TrainingBackend | None = None,
     ):
         args = self._validate_config(args, algo_config, generation_config)
         self.algo_config = {**self._ALGO_DEFAULTS, **(algo_config if algo_config is not None else {})}
@@ -82,6 +84,7 @@ class GRPOTrainer(_BaseTrainer):
             **({"optimizer_cls_and_kwargs": optimizer_cls_and_kwargs} if optimizer_cls_and_kwargs else {}),
             probe=probe,
             fsdp_backend_config=fsdp_backend_config,
+            training_backend=training_backend,
         )
         if self.algo_config["beta"] > 0:
             self._create_reference_policy()
@@ -95,12 +98,18 @@ class GRPOTrainer(_BaseTrainer):
         backend: GenerationBackend | None = None
     ) -> None :
         gc = self.generation_config
+        # Stage 2: keep every declared sampling option on the path to the backend.
         self._generation_config = GenerationConfig(
             num_return_sequences=self.algo_config["group_size"],
             max_new_tokens=gc["max_new_tokens"],
             do_sample=gc["do_sample"],
             temperature=gc["temperature"],
             top_p=gc["top_p"],
+            top_k=gc.get("top_k", -1),
+            stop=tuple(gc.get("stop", ())),
+            stop_token_ids=tuple(gc.get("stop_token_ids", ())),
+            ignore_eos=gc.get("ignore_eos", False),
+            seed=gc.get("seed"),
             return_logprobs=True,
         )
         self._generation_backend: GenerationBackend | None = backend
@@ -322,9 +331,10 @@ class GRPOTrainer(_BaseTrainer):
         flat_solutions: list[str] = [sol for sol in solutions for _ in range(G)]
 
         # Aggregate rewards across all reward functions (mean, ignore None).
-        raw_rewards: list[list[float | None]] = [
-            fn(flat_texts, flat_solutions) for fn in self.reward_funcs
-        ]
+        with self._probe.stage("grpo.reward"):
+            raw_rewards: list[list[float | None]] = [
+                fn(flat_texts, flat_solutions) for fn in self.reward_funcs
+            ]
         agg_rewards: list[float] = []
         for i in range(B * G):
             vals = [r[i] for r in raw_rewards if r[i] is not None]
@@ -377,7 +387,7 @@ class GRPOTrainer(_BaseTrainer):
         solutions: list[str] = inputs["solution"]
 
         # --- rollout (no grad) ---
-        with torch.no_grad():
+        with self._probe.stage("grpo.rollout"), torch.no_grad():
             rollout, advantages, completion_ids = self._run_rollout(prompts, solutions)
 
         device = self.accelerator.device
@@ -403,7 +413,8 @@ class GRPOTrainer(_BaseTrainer):
         P = prompt_ids.shape[1]
 
         # --- policy forward ---
-        logits = model(input_ids=input_ids, attention_mask=attn_mask).logits
+        with self._probe.stage("grpo.policy_forward"):
+            logits = model(input_ids=input_ids, attention_mask=attn_mask).logits
         # Shift: predict token t from context up to t-1; slice response tokens only.
         shift_logits = logits[:, P - 1:-1, :]          # [B*G, T, V]
         log_probs = torch.nn.functional.log_softmax(shift_logits, dim=-1)
@@ -415,7 +426,7 @@ class GRPOTrainer(_BaseTrainer):
         ref_log_probs: torch.Tensor | None = None
         beta = self.algo_config["beta"]
         if beta > 0:
-            with torch.no_grad():
+            with self._probe.stage("grpo.reference_forward"), torch.no_grad():
                 ref_logits = self.reference_model(
                     input_ids=input_ids, attention_mask=attn_mask
                 ).logits

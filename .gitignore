@@ -77,7 +77,8 @@ proxy.ps1
 proxy.sh
 
 # Agent
-.claude
-.codex
+/.claude/*
+/.codex/*
+/AGENTS.md
 
 

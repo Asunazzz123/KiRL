@@ -1,0 +1,11 @@
+defaults:
+  - default
+  - _self_
+
+global:
+  mode: trace
+  all_ranks: true
+  trace_iterations: [2]
+
+nsight:
+  enabled: true
