@@ -15,7 +15,9 @@ for path in Path(sys.argv[1]).glob('profile/qwen35/*/records.jsonl'):
         name = data.get('name')
         if name in fields and not data.get('failed'):
             key = (event['update_step'], event['rank'])
-            rows.setdefault(key, {})[name] = data.get('value', data.get('duration_seconds'))
+            row = rows.setdefault(key, {})
+            value = data.get('value', data.get('duration_seconds'))
+            row[name] = row.get(name, 0) + value
 writer = csv.writer(sys.stdout)
 writer.writerow(['step', 'rank', *fields, 'global_action_tokens_per_gpu_second'])
 count = 0

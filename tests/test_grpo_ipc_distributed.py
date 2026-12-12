@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import torch
 import torch.distributed as dist
+from accelerate.state import AcceleratorState, GradientState
 from torch.distributed.fsdp import FSDPModule
 from transformers import LlamaConfig, LlamaForCausalLM, TrainerCallback
 
@@ -38,7 +39,10 @@ def _shards(model):
             for p in model.parameters()]
 
 
-def test_real_ipc_initial_sync_update_and_export():
+@pytest.mark.parametrize("slots", [None, 2])
+def test_real_ipc_initial_sync_update_and_export(slots):
+    AcceleratorState._reset_state(reset_partial_state=True)
+    GradientState._reset_state()
     rank = int(os.environ["RANK"])
     local_rank = int(os.environ["LOCAL_RANK"])
     torch.cuda.set_device(local_rank)
@@ -46,6 +50,9 @@ def test_real_ipc_initial_sync_update_and_export():
     if owned_group:
         dist.init_process_group("nccl", timeout=timedelta(seconds=180))
     root = Path(os.environ["KIRL_IPC_TEST_DIR"])
+    if slots is not None:
+        root = root / "slots"
+        root.mkdir(exist_ok=True)
     source = root / "initial-model"
     tokenizer = _tokenizer()
     try:
@@ -80,7 +87,7 @@ def test_real_ipc_initial_sync_update_and_export():
             "generation": {"max_new_tokens": 4, "ignore_eos": True},
             "rollout": {"gpu_memory_utilization": 0.15, "max_model_len": 64,
                         "max_num_seqs": 2, "max_num_batched_tokens": 64, "enforce_eager": True},
-            "ipc": {"worker_python": os.environ["KIRL_VLLM_PYTHON"], "chunk_bytes": 65536},
+            "ipc": {"slots_per_worker": slots, "worker_python": os.environ["KIRL_VLLM_PYTHON"], "chunk_bytes": 65536},
             "training_args": {"report_to": "none", "save_strategy": "no"},
         }, external_inputs=True)
         observed = {"versions": []}
@@ -137,7 +144,7 @@ def test_real_ipc_initial_sync_update_and_export():
         dist.all_gather_object(verdicts, verdict)
         for item in verdicts:
             assert item["steps"] == 2 and item["version"] == 3
-            assert item["versions"] == [1, 1, 2, 2]
+            assert item["versions"] == ([1, 2] if slots else [1, 1, 2, 2])
             assert item["restored"] and item["reference"] and item["export_matches"] and item["closed"]
     finally:
         if owned_group and dist.is_initialized():

@@ -3,18 +3,26 @@ import torch
 import warnings
 
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from typing import Any
 from transformers import PreTrainedModel, TrainingArguments, PreTrainedTokenizerBase
 
 from .core_algo import compute_grpo_policy_loss
 from .base import _BaseTrainer, RewardFunc, RolloutData, RolloutWeightSyncCallback, ReferencePolicyCallback
-from ..engine.inference.base import GenerationBackend, GenerationConfig
+from ..engine.inference.base import GenerationBackend, GenerationConfig, GenerationOutput
 from ..distributed.fsdp_config import FSDPConfig
 from ..distributed.training_backend import TrainingBackend
 from ..datasets import BaseDataset, RLDataCollator
 from ..utils.logging import Log
 from ..profiler.probe import NullProbe, Probe
 
+
+
+@dataclass
+class _RolloutWindow:
+    """Shared only by the microbatches of one Trainer update."""
+    prompts: list[str]
+    outputs: list[GenerationOutput] | None = None
 
 
 class GRPOTrainer(_BaseTrainer):
@@ -265,10 +273,35 @@ class GRPOTrainer(_BaseTrainer):
     #     return loss
 
 
+    def get_batch_samples(self, *args, **kwargs):
+        batches, count = super().get_batch_samples(*args, **kwargs)
+        if getattr(self._generation_backend, "slots_per_worker", None) is not None:
+            # Collect one policy version's work, but generate inside on_step_begin's trace window.
+            window = _RolloutWindow([])
+            for batch in batches:
+                batch["_slot_window"] = window
+                batch["_slot_offset"] = len(window.prompts)
+                window.prompts.extend(batch["prompt"])
+        return batches, count
+
+    def _generate_groups(self, prompts):
+        # The generation backend consumes unpadded token lists, not attention masks.
+        enc = self.processing_class(prompts, return_tensors="pt", padding=True, truncation=False)
+        # Use the mask rather than token IDs: pad_token_id may also be EOS.
+        prompt_token_ids: list[list[int]] = [
+            ids[mask.bool()].tolist()
+            for ids, mask in zip(enc["input_ids"], enc["attention_mask"])
+        ]
+
+        return self._generation_backend.generate(prompt_token_ids, self._generation_config)
+
     def _run_rollout(
         self,
         prompts: list[str],
         solutions: list[str],
+        *,
+        window: _RolloutWindow | None = None,
+        offset: int = 0,
     ) -> tuple[RolloutData, torch.Tensor, torch.Tensor]:
         """Generate group responses, score them, and return normalised rollout data.
 
@@ -285,16 +318,17 @@ class GRPOTrainer(_BaseTrainer):
         G = self.algo_config["group_size"]
         tokenizer = self.processing_class
 
-        # The generation backend consumes unpadded token lists, not attention masks.
-        enc = tokenizer(prompts, return_tensors="pt", padding=True, truncation=False)
-        # Use the mask rather than token IDs: pad_token_id may also be EOS.
-        prompt_token_ids: list[list[int]] = [
-            ids[mask.bool()].tolist()
-            for ids, mask in zip(enc["input_ids"], enc["attention_mask"])
-        ]
-
-        # Generate G completions per prompt → list of B*G GenerationOutput.
-        outputs = self._generation_backend.generate(prompt_token_ids, self._generation_config)
+        if window is None:
+            outputs = self._generate_groups(prompts)
+        else:
+            if window.outputs is None:
+                window.outputs = self._generate_groups(window.prompts)
+            # Scheduler restores prompt-major order. Each microbatch retains its own
+            # padding, reward normalization and gradient accumulation semantics.
+            outputs = [
+                replace(output, prompt_index=output.prompt_index - offset)
+                for output in window.outputs[offset * G:(offset + len(prompts)) * G]
+            ]
 
         # Regroup: (B, G) of completion token ids and rollout log-probs.
         B = len(prompts)
@@ -388,7 +422,10 @@ class GRPOTrainer(_BaseTrainer):
 
         # --- rollout (no grad) ---
         with self._probe.stage("grpo.rollout"), torch.no_grad():
-            rollout, advantages, completion_ids = self._run_rollout(prompts, solutions)
+            options = {}
+            if "_slot_window" in inputs:
+                options = {"window": inputs["_slot_window"], "offset": inputs["_slot_offset"]}
+            rollout, advantages, completion_ids = self._run_rollout(prompts, solutions, **options)
 
         device = self.accelerator.device
         completion_ids = completion_ids.to(device)

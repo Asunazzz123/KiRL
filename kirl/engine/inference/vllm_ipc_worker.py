@@ -8,10 +8,8 @@ from functools import partial
 from multiprocessing.connection import Listener
 
 import torch
-from vllm import LLM
 
 from .cuda_ipc import import_cuda_buffer
-from .vllm_engine import vLLMEngine
 from .vllm_ipc import _gpu_uuid
 
 
@@ -30,7 +28,25 @@ def _load_chunk(model, handle, entries, allowed_missing_prefixes):
     return len(entries)
 
 
-def _serve(conn, engine, allowed_missing_prefixes):
+def _serve_slots(peer, engine, config):
+    """Submit replacements immediately after a decode step frees any sequences."""
+    active = set()
+    while True:
+        for job in peer.recv():
+            engine.submit_slot(job, config)
+            active.add(job.index)
+        if not active:
+            peer.send((True, None))
+            return
+        completed = []
+        while not completed:
+            completed = engine.step_slots(config)
+        for index, _ in completed:
+            active.remove(index)
+        peer.send((True, completed))
+
+
+def _serve(conn, engine, allowed_missing_prefixes, listener):
     version = 0
     pending_version = None
     chunks = count = 0
@@ -44,6 +60,19 @@ def _serve(conn, engine, allowed_missing_prefixes):
             if command == "close":
                 conn.send((True, None))
                 return
+            if command == "slots":
+                config, required_version = payload
+                if pending_version is not None or required_version != version:
+                    raise RuntimeError(f"Slot policy version mismatch: {required_version} vs {version}")
+                # The rank-local control connection stays reserved for weight updates.
+                conn.send((True, listener.address))
+                with listener.accept() as peer:
+                    try:
+                        _serve_slots(peer, engine, config)
+                    except Exception:
+                        peer.send((False, traceback.format_exc()))
+                        return
+                continue
             if command == "generate":
                 prompts, config, required_version = payload
                 if pending_version is not None or required_version != version:
@@ -82,18 +111,20 @@ def _serve(conn, engine, allowed_missing_prefixes):
 def main():
     # Stage 6: record the isolated worker runtime alongside its startup diagnostics.
     import vllm
+    from .vllm_engine import vLLMEngine
+
     print(json.dumps({"python": sys.version, "torch": torch.__version__,
                       "vllm": vllm.__version__, "cuda": torch.version.cuda}), flush=True)
     socket_path, config, allowed_missing = sys.argv[1:]
     with Listener(socket_path, family="AF_UNIX") as listener, listener.accept() as conn:
         try:
-            engine = vLLMEngine(LLM(**json.loads(config)))
+            engine = vLLMEngine(vllm.LLM(**json.loads(config)))
             uuid = _gpu_uuid(torch.device("cuda", 0))
         except Exception:
             conn.send((False, traceback.format_exc()))
             return
         conn.send((True, uuid))
-        _serve(conn, engine, tuple(json.loads(allowed_missing)))
+        _serve(conn, engine, tuple(json.loads(allowed_missing)), listener)
 
 
 if __name__ == "__main__":

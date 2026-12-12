@@ -43,6 +43,7 @@ stages:
         gpu_memory_utilization: 0.25
         max_model_len: 2048
       ipc:
+        slots_per_worker: null  # Set a positive capacity for centralized, single-node rollout.
         language_model_only: true
         allowed_missing_prefixes: [model.visual.]
     evaluation:

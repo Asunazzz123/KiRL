@@ -5,6 +5,7 @@ import time
 import torch
 
 from collections.abc import Sequence, Iterable
+from dataclasses import replace
 from typing import Any
 from vllm import LLM, SamplingParams
 from vllm.inputs import TokensPrompt
@@ -107,6 +108,37 @@ class vLLMEngine(GenerationBackend):
         )
 
 
+    @staticmethod
+    def completion_output(prompt_index, completion, config):
+        log_probs = None
+        if config.return_logprobs:
+            steps = completion.logprobs
+            if steps is None or len(steps) != len(completion.token_ids):
+                raise RuntimeError("Missing or misaligned completion log probabilities")
+            log_probs = tuple(step[token].logprob for token, step in zip(completion.token_ids, steps))
+        return GenerationOutput(
+            prompt_index=prompt_index,
+            completion_token_ids=tuple(completion.token_ids),
+            text=completion.text,
+            finish_reason=completion.finish_reason,
+            log_probs=log_probs,
+        )
+
+    def submit_slot(self, job, config):
+        from vllm.sampling_params import RequestOutputKind
+
+        params = self._to_sampling_params(replace(config, num_return_sequences=1, seed=job.seed))
+        params.output_kind = RequestOutputKind.FINAL_ONLY
+        self._engine.llm_engine.add_request(str(job.index), TokensPrompt(prompt_token_ids=job.tokens), params)
+
+    def step_slots(self, config):
+        completed = []
+        for request in self._engine.llm_engine.step():
+            if request.finished:
+                completion, = request.outputs
+                completed.append((int(request.request_id), self.completion_output(0, completion, config)))
+        return completed
+
     def generate(
         self,
         prompt_token_ids: Sequence[Sequence[int]],
@@ -141,33 +173,7 @@ class vLLMEngine(GenerationBackend):
             results = []
             for prompt_index, request in enumerate(requests):
                 for completion in request.outputs:
-                    log_probs = None
-                    if config.return_logprobs:
-                        token_logprobs = completion.logprobs
-                        if (
-                            token_logprobs is None
-                            or len(token_logprobs) != len(completion.token_ids)
-                        ):
-                            raise RuntimeError(
-                                "Missing or misaligned completion log probabilities"
-                            )
-
-                        log_probs = tuple(
-                            step[token_id].logprob
-                            for token_id, step in zip(
-                                completion.token_ids, token_logprobs
-                            )
-                        )
-
-                    results.append(
-                        GenerationOutput(
-                            prompt_index=prompt_index,
-                            completion_token_ids=tuple(completion.token_ids),
-                            text=completion.text,
-                            finish_reason=completion.finish_reason,
-                            log_probs=log_probs,
-                        )
-                    )
+                    results.append(self.completion_output(prompt_index, completion, config))
 
             self.logger.debug(
                 "generate: done completions=%d elapsed=%.3fs",

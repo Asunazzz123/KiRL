@@ -125,6 +125,36 @@ highest accuracy export, choosing the earliest step on ties. Set `save_interval`
 for resumable checkpoints. The offline report command reads metrics and profiles without
 loading model weights.
 
+### Single-node slot rollout
+
+To enable centralized scheduling for the GSM8K task, append these overrides to the
+task command above.
+
+```bash
+shared.gradient_accumulation_steps=4 stages.grpo.config.ipc.slots_per_worker=4
+```
+
+The direct Qwen example accepts `--gradient-accumulation-steps 4 --slots-per-worker 4`.
+The default `null` keeps rank-local generation. Use one TP=1 vLLM worker per GPU, a
+shared local filesystem for Unix sockets, and the same slot mode on every rank.
+Capacity must fit `rollout.max_num_seqs`. An unset sequence limit defaults to the
+slot count in this mode.
+
+Rank 0 collects prompts for one optimizer update over Gloo. For two GPUs, one
+prompt per microbatch, four accumulation steps and four samples per prompt,
+the queue holds 32 completions for eight concurrent slots. Rank 0 stripes the initial
+requests across workers and refills each freed slot until the queue drains. It
+returns groups to their original training ranks in prompt and sample order. Each
+rank scores and trains its original microbatches before publishing the next policy.
+The last running request still determines when training can start.
+
+For comparisons, hold the batch size, accumulation and sampling budget fixed.
+Rank 0 records `rollout.worker_completions`, `rollout.worker_tokens`,
+`rollout.worker_elapsed_seconds` and `rollout.worker_tail_wait_seconds` in the
+profiler with a `worker` label. Tail wait measures the time between the worker's
+last completion and the last completion across all workers, as observed by the
+scheduler. The Trainer barrier timer starts after group redistribution.
+
 ### Inspect the GRPO configuration
 
 ```bash
