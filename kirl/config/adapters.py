@@ -202,7 +202,11 @@ def resolve_train_config(
 
     root = Path(base_dir or Path.cwd()).expanduser().resolve()
     if "worker_python" in ipc_options:
-        ipc_options["worker_python"] = _path(ipc_options["worker_python"], root)
+        # Resolving a venv's python symlink would bypass its site-packages.
+        worker_python = ipc_options["worker_python"]
+        if not worker_python.strip():
+            raise ValueError("ipc.worker_python must not be empty")
+        ipc_options["worker_python"] = str(root / Path(worker_python).expanduser())
     for name in ("train_path", "eval_path", "prompt_template_path"):
         if dataset[name] is not None:
             dataset[name] = _path(dataset[name], root)

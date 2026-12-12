@@ -29,6 +29,17 @@ def test_external_inputs_need_no_dataset_file_or_registry(tmp_path):
     assert "worker_python" not in config.ipc_options
 
 
+def test_worker_python_preserves_virtualenv_symlink(tmp_path):
+    interpreter = tmp_path / "worker" / "bin" / "python"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.symlink_to(sys.executable)
+    for path in (interpreter, interpreter.relative_to(tmp_path)):
+        config = resolve_train_config(
+            _config(ipc={"worker_python": str(path)}), external_inputs=True, base_dir=tmp_path,
+        )
+        assert config.ipc_options["worker_python"] == str(interpreter)
+
+
 def test_recipe_resolution_still_requires_a_dataset_path():
     with pytest.raises(ValueError, match="train_path"):
         resolve_train_config(_config(dataset={"name": "gsm8k"}, reward={"type": "gsm8k_reward"}))
