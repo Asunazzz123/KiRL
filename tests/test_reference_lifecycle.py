@@ -10,6 +10,7 @@ from kirl.algorithms.base import _BaseTrainer, RolloutWeightSyncCallback, Refere
 from kirl.algorithms.grpo import GRPOTrainer
 from kirl.distributed.ref_policy import create_reference_policy, prepare_reference_policy
 from accelerate.utils import DistributedType
+from kirl.distributed.training_backend import TrainingBackend
 from kirl.profiler import NullProbe, ProfilerConfig, create_probe
 from tests.test_fsdp_reference import _model, _tokenizer, _length_reward, RecordingBackend
 from kirl.datasets import BaseDataset
@@ -98,6 +99,7 @@ def test_rollout_export_reuses_binding_and_reads_current_parameters():
 
     model = torch.nn.Linear(1, 1)
     trainer = SimpleNamespace(
+        training_backend=TrainingBackend(),
         accelerator=SimpleNamespace(unwrap_model=unwrap),
         is_deepspeed_enabled=False,
         is_fsdp_enabled=False,
@@ -126,15 +128,15 @@ def test_unprepared_reference_fails_before_rollout():
 
 
 def test_reference_preparation_is_idempotent(monkeypatch):
-    from kirl.algorithms import base
+    from kirl.distributed import training_backend as backend_module
 
     raw, prepared = object(), object()
     calls = []
     def prepare(ref, accelerator):
         calls.append((ref, accelerator))
         return prepared
-    monkeypatch.setattr(base, "prepare_reference_policy", prepare)
-    trainer = SimpleNamespace(reference_model=raw, _reference_prepared=False, accelerator=object())
+    monkeypatch.setattr(backend_module, "prepare_reference_policy", prepare)
+    trainer = SimpleNamespace(training_backend=TrainingBackend(), reference_model=raw, _reference_prepared=False, accelerator=object())
     _BaseTrainer._prepare_reference_policy(trainer)
     _BaseTrainer._prepare_reference_policy(trainer)
     assert len(calls) == 1 and calls[0][0] is raw

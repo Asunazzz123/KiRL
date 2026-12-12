@@ -141,10 +141,10 @@ class ReferenceProbe(TrainerCallback):
 
 
 # ---- one training run per FSDP version ---------------------------------------
-_RESULTS: dict[int, RunResult] = {}
+_RESULTS: dict[tuple[int, bool], RunResult] = {}
 
 
-def _run(version: int, output_dir: str) -> RunResult:
+def _run(version: int, output_dir: str, checkpointing: bool = False) -> RunResult:
     # Trainer reuses Accelerate's singleton state; each version needs a fresh plugin.
     AcceleratorState._reset_state()
     GradientState._reset_state()
@@ -156,7 +156,8 @@ def _run(version: int, output_dir: str) -> RunResult:
         remove_unused_columns=False,  # keep "prompt"/"solution" for compute_loss
         seed=0,
         fsdp="full_shard",
-        fsdp_config={"version": version, "transformer_layer_cls_to_wrap": ["LlamaDecoderLayer"]},
+        fsdp_config={"version": version, "transformer_layer_cls_to_wrap": ["LlamaDecoderLayer"],
+                     "activation_checkpointing": checkpointing},
     )
     samples = [{"prompt": "w1 w2", "solution": "w3"}, {"prompt": "w4 w5", "solution": "w6"}]
     try:
@@ -176,12 +177,13 @@ def _run(version: int, output_dir: str) -> RunResult:
     return result
 
 
-@pytest.fixture(params=FSDP_VERSIONS, ids=lambda v: f"fsdp{v}")
+@pytest.fixture(params=[(v, ckpt) for v in FSDP_VERSIONS for ckpt in (False, True)],
+                ids=lambda pair: f"fsdp{pair[0]}-checkpoint{int(pair[1])}")
 def run(request, tmp_path_factory) -> RunResult:
-    version = request.param
-    if version not in _RESULTS:
-        _RESULTS[version] = _run(version, str(tmp_path_factory.mktemp(f"fsdp{version}")))
-    return _RESULTS[version]
+    version, checkpointing = request.param
+    if request.param not in _RESULTS:
+        _RESULTS[request.param] = _run(version, str(tmp_path_factory.mktemp(f"fsdp{version}")), checkpointing)
+    return _RESULTS[request.param]
 
 
 def _expected_params() -> dict[str, tuple[int, ...]]:

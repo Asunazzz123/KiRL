@@ -1,1 +1,1 @@
-"""Training and inference pipeline."""
+"""Task orchestration, algorithm runners and offline evaluation."""

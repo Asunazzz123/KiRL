@@ -1,3 +1,4 @@
+# Stage 1: Reuse the develop CUDA IPC transport for rank-local rollout workers.
 """The receiving process for rank-local vLLM CUDA IPC."""
 
 import json
@@ -79,6 +80,10 @@ def _serve(conn, engine, allowed_missing_prefixes):
 
 
 def main():
+    # Stage 6: record the isolated worker runtime alongside its startup diagnostics.
+    import vllm
+    print(json.dumps({"python": sys.version, "torch": torch.__version__,
+                      "vllm": vllm.__version__, "cuda": torch.version.cuda}), flush=True)
     socket_path, config, allowed_missing = sys.argv[1:]
     with Listener(socket_path, family="AF_UNIX") as listener, listener.accept() as conn:
         try:

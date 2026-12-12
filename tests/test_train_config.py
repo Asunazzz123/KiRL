@@ -1,0 +1,109 @@
+"""Stage 6: Runtime config preserves recipe inputs without initializing devices."""
+
+import sys
+
+import pytest
+
+from kirl.config import resolve_train_config
+
+
+def _config(**updates):
+    config = {
+        "engine": {"name": "ddp", "model_id": "tiny-local-model", "compute_dtype": "float32"},
+        "rollout": {"gpu_memory_utilization": 0.25},
+        "dataset": {"name": "custom-task"},
+        "reward": {"type": "custom-reward"},
+        "training_args": {"use_cpu": True, "report_to": "none", "save_strategy": "no"},
+    }
+    config.update(updates)
+    return config
+
+
+def test_external_inputs_need_no_dataset_file_or_registry(tmp_path):
+    config = resolve_train_config(_config(), external_inputs=True, base_dir=tmp_path)
+    assert config.resolved["dataset"]["train_path"] is None
+    assert config.training_args["remove_unused_columns"] is False
+    assert config.training_args["use_cpu"] is True
+    assert config.resolved["rollout"]["backend"] == "vllm_ipc"
+    assert config.ipc_options["allowed_missing_prefixes"] == ()
+    assert "worker_python" not in config.ipc_options
+
+
+def test_recipe_resolution_still_requires_a_dataset_path():
+    with pytest.raises(ValueError, match="train_path"):
+        resolve_train_config(_config(dataset={"name": "gsm8k"}, reward={"type": "gsm8k_reward"}))
+
+
+def test_fsdp2_and_optimizer_placement_remain_independent():
+    config = resolve_train_config(_config(
+        engine={"name": "fsdp", "model_id": "tiny", "sharding_strategy": "FULL_SHARD",
+                "fsdp_version": 2, "transformer_layer_cls_to_wrap": ["LlamaDecoderLayer"],
+                "activation_checkpointing": True, "cpu_ram_efficient_loading": False},
+        optimizer={"mode": "hybrid", "cpu_ratio": 1.0, "sub_group_size": 16_000_000},
+    ), external_inputs=True)
+    assert config.training_args["fsdp"] == "full_shard auto_wrap"
+    assert config.training_args["fsdp_config"] == {
+        "version": 2, "cpu_offload": False, "activation_checkpointing": True,
+        "cpu_ram_efficient_loading": False, "transformer_layer_cls_to_wrap": ["LlamaDecoderLayer"],
+    }
+    optimizer_cls, options = config.optimizer_cls_and_kwargs
+    assert optimizer_cls.__name__ == "HybridDeviceOptimizer"
+    assert options["optimizer_cls"].__name__ == "AdamW"
+    assert options["cpu_ratio"] == 1.0
+    assert options["sub_group_size"] == 16_000_000
+    assert "optim" not in config.training_args
+
+
+def test_native_optimizer_and_sampling_options_preserved():
+    config = resolve_train_config(_config(
+        generation={"top_k": 12, "stop": ["DONE"], "stop_token_ids": [7], "ignore_eos": True},
+        seed=23,
+    ), external_inputs=True)
+    assert config.training_args["optim"] == "adamw_torch"
+    assert config.optimizer_cls_and_kwargs is None
+    assert config.generation_config["seed"] == 23
+    assert config.generation_config["stop"] == ("DONE",)
+    assert config.generation.top_k == 12
+    assert config.generation.stop_token_ids == (7,)
+    assert config.generation.ignore_eos is True
+
+
+@pytest.mark.parametrize("updates,match", [
+    ({"rollout": {"gpu_memory_utilization": 0.25, "tensor_parallel_size": 2}}, "tensor_parallel_size=1"),
+    ({"ipc": {"chunk_bytes": 4}}, "ipc.chunk_bytes"),
+    ({"ipc": {"rpc_timeout": 0}}, "ipc.rpc_timeout"),
+    ({"ipc": {"allowed_missing_prefixes": [""]}}, "nonempty strings"),
+    ({"training_args": {"remove_unused_columns": True}}, "dedicated config fields"),
+    ({"training_args": {"learning_rate": 0.7}}, "dedicated config fields"),
+    ({"training_args": {"fsdp": "full_shard"}}, "dedicated config fields"),
+    ({"num_steps": 0}, "num_steps"),
+    ({"engine": {"name": "fsdp", "model_id": "tiny", "sharding_strategy": "NO_SHARD",
+                 "fsdp_version": 2}}, "FSDP2 does not support NO_SHARD"),
+    ({"optimizer": {"mode": "hybrid", "cpu_ratio": 1.1}}, "cpu_ratio"),
+    ({"optimizer": {"mode": "hybrid", "kwargs": {"lr": 1.0}}}, "dedicated configuration fields"),
+])
+def test_unsupported_runtime_options_fail_during_resolution(updates, match):
+    with pytest.raises(ValueError, match=match):
+        resolve_train_config(_config(**updates), external_inputs=True)
+
+
+@pytest.mark.parametrize("algo", ["sft", "grpo"])
+def test_epoch_driven_recipes_keep_negative_max_steps(algo):
+    config = resolve_train_config(_config(
+        algo={"name": algo}, num_steps=-1, training_args={"num_train_epochs": 1},
+    ), external_inputs=True)
+    assert config.training_args["max_steps"] == -1
+    assert config.training_args["num_train_epochs"] == 1
+
+
+def test_config_resolution_does_not_touch_cuda_or_load_vllm(monkeypatch):
+    import torch
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Config resolution must not initialize a runtime")
+
+    monkeypatch.setattr(torch.cuda, "set_device", unexpected)
+    monkeypatch.setattr(torch.cuda, "init", unexpected)
+    before = "vllm" in sys.modules
+    resolve_train_config(_config(), external_inputs=True)
+    assert ("vllm" in sys.modules) == before
