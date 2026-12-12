@@ -2,6 +2,7 @@
 import argparse
 import json
 import time
+from pathlib import Path
 
 import torch
 from transformers import AutoConfig, TrainingArguments, set_seed
@@ -9,6 +10,7 @@ from transformers import AutoConfig, TrainingArguments, set_seed
 from kirl.algorithms.sft import SFTTrainer
 from kirl.datasets import BaseDataset
 from kirl.engine.optim import CPUOffloadAdamW
+from kirl.profiler import NsightProfilerConfig, ProfilerConfig, ProfilerSettings, create_probe
 
 
 def main():
@@ -21,11 +23,17 @@ def main():
     parser.add_argument("--steps", type=int, default=20)
     parser.add_argument("--length", type=int, default=128)
     parser.add_argument("--output-dir", default="outputs/offload")
+    parser.add_argument("--nsight-steps", type=int, nargs="+", help="Zero-based updates under nsys profile")
     args = parser.parse_args()
     if args.cpu_ratio is not None and not 0 <= args.cpu_ratio <= 1:
         parser.error("--cpu-ratio must be between 0 and 1")
     if args.sub_group_size < 1 or args.steps < 1 or args.length < 2:
         parser.error("invalid subgroup size, steps or sequence length")
+    if args.nsight_steps:
+        if args.cpu or not torch.cuda.is_available():
+            parser.error("--nsight-steps requires CUDA")
+        if not all(0 <= step < args.steps for step in args.nsight_steps):
+            parser.error("--nsight-steps must be between 0 and steps - 1")
     zero = {"stage": 3, "sub_group_size": args.sub_group_size}
     opts = {}
     if args.cpu_ratio is not None:
@@ -47,14 +55,22 @@ def main():
     for _ in range(args.steps * training.world_size):
         ids = torch.randint(vocab, (args.length,)).tolist()
         rows.append(dict(input_ids=ids, labels=ids.copy(), attention_mask=[1]*args.length))
-    trainer = SFTTrainer(args.model, BaseDataset(rows), args=training, **opts)
-    trainer.accelerator.wait_for_everyone()
-    start = time.perf_counter()
-    trainer.train()
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    trainer.accelerator.wait_for_everyone()
-    elapsed = time.perf_counter() - start
+    settings = ProfilerSettings()
+    if args.nsight_steps:
+        settings = ProfilerSettings(
+            global_config=ProfilerConfig(mode="trace", all_ranks=True, trace_iterations=tuple(args.nsight_steps),
+                                         output_dir=str(Path(args.output_dir) / "profile")),
+            nsight=NsightProfilerConfig(enabled=True, report_dir=args.output_dir),
+        )
+    with create_probe(settings, run_id="sft", rank=training.process_index, algorithm="sft") as probe:
+        trainer = SFTTrainer(args.model, BaseDataset(rows), args=training, probe=probe, **opts)
+        trainer.accelerator.wait_for_everyone()
+        start = time.perf_counter()
+        trainer.train()
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        trainer.accelerator.wait_for_everyone()
+        elapsed = time.perf_counter() - start
     if trainer.is_world_process_zero():
         print(json.dumps(dict(backend=args.backend, requested_cpu_ratio=args.cpu_ratio,
             end_to_end_seconds=elapsed, target_tokens_per_second=len(rows)*(args.length-1)/elapsed)))

@@ -480,7 +480,8 @@ Start with one backend module. Separate FSDP1/FSDP2 implementations later only i
 - [x] Implement Probe, rank sampling, trace windows, JSONL reporting and Torch/vLLM adapters; cover CPU and fake-backend paths.
 
 - [x] Instrument GRPO microsteps, rollout and weight synchronization.
-- [ ] Drive iteration windows from the end-to-end runtime.
+- [x] Drive probe windows across each SFT/GRPO Trainer update and support Nsight Systems capture control and NVTX ranges.
+- [ ] Verify multi-rank Nsight Systems reports on CUDA, including the rank-local vLLM worker processes.
 - [ ] Validate actual CUDA/NCCL FSDP traces and actual vLLM metrics/traces on the target software versions
 - [ ] Measure off/basic/sampled/trace overhead on representative training and inference workloads
 - [ ] Add AsyncLLM/HTTP adapters, cross-node artifact collection, and trace-completion verification

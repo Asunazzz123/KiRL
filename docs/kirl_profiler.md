@@ -5,6 +5,7 @@
 ```text
 ProfilerSettings
 ├── global: ProfilerConfig       开关、rank、采样频率、trace 窗口、输出目录
+├── nsight: NsightProfilerConfig 进程树采集控制、NVTX 标记、外部报告目录
 ├── torch: TorchProfilerConfig   CPU/CUDA activity、shape、stack、memory
 └── vllm: VLLMProfilerConfig     vLLM 引擎侧 trace 配置
                  ↓
@@ -18,6 +19,7 @@ create_probe(...) → Probe / NullProbe
         ├── JsonlSink → records.jsonl / status.json
         └── adapters
             ├── TorchProfilerAdapter → Chrome trace JSON
+            ├── NsightProfilerAdapter → CUDA Profiler API + NVTX
             └── VLLMProfilerAdapter → vLLM worker trace 目录引用
 
 build_report(run_directory) → RunReport → export(report_path)
@@ -37,6 +39,64 @@ Probe，并通过相同 `run_id` 关联。
 
 `step()` 只设置编号，不会启动 trace；trace 由 `iteration()` 控制。
 未选中的 rank 返回 `NullProbe`。默认配置为 `mode: off`、仅选 rank 0。
+
+## Nsight Systems
+
+KiRL 的全局采集单位是**一个外部 `nsys` 会话下的进程树**。在单机上将
+`nsys profile` 放在 `torchrun` 外面，避免每个 rank 各自启动一个采集器。
+先在有 NVIDIA GPU、CUDA 版 PyTorch 和 `nsys` 的机器上运行 SFT 示例：
+
+```bash
+MODEL=/path/to/local-causal-lm
+OUT=outputs/nsight-sft
+mkdir -p "$OUT"
+uv run --no-sync nsys profile --trace=cuda,nvtx,osrt --cuda-trace-scope=process-tree \
+  --sample=none --cpuctxsw=none --capture-range=cudaProfilerApi --capture-range-end=repeat \
+  --output="$OUT/kirl-%h-%p" \
+  torchrun --standalone --nproc-per-node=2 -m examples.bench_sft_offload \
+  --model "$MODEL" --output-dir "$OUT" --steps 6 --nsight-steps 2 4
+```
+
+`2 4` 表示第 3、5 次更新。`repeat` 让同一会话响应多次启停。训练退出后在
+`$OUT` 中检查 `.nsys-rep`，用 Nsight Systems 打开，在 NVTX 行搜索
+`kirl/sft/train/rank-0/iteration-2-capture-1`。KiRL 记录在 `$OUT/profile/sft/`。
+单卡改为 `--nproc-per-node=1`。不传 `--nsight-steps` 时此示例不启用 Probe。
+
+### 在自己的训练入口中使用
+
+Hydra 选择 `profiler=nsight` 会继承默认配置，打开 `trace`，选中所有 rank 和
+编号 `2` 的更新。可覆盖 `'profiler.global.trace_iterations=[2,4]'` 和
+`profiler.nsight.report_dir=outputs/nsight-grpo`。把 `resolve_train_config()`
+返回的完整 `config.profiler` 交给工厂，而非只传 `global_config`：
+
+```python
+from kirl.algorithms import GRPOTrainer
+from kirl.profiler import create_probe
+
+with create_probe(config.profiler, run_id=run_id, rank=training_args.process_index, algorithm="grpo") as probe:
+    trainer = GRPOTrainer(args=training_args, probe=probe, **trainer_kwargs)
+    trainer.train()
+```
+
+所有进程使用同一个 `run_id` 和输出根目录；需要观察 RPC 或 IPC 时，也把这个
+`probe` 传给所在进程的 rollout backend。Torch 和 vLLM adapter 仍由调用方显式注入。
+不要在同一个 Nsight 会话中启用 Torch CUDA 或 vLLM Torch 采集。
+
+| 配置 | 语义 |
+| --- | --- |
+| `nsight.enabled` | 仅在 `global.mode=trace` 且命中窗口时启用；不自动执行 `nsys` |
+| `nsight.capture_rank` | 默认全局 rank 0，必须被选中。只有该 rank 调用 CUDA profiler start/stop。设为 `null` 时只发 NVTX，外部采集不要等待 `cudaProfilerApi` 触发 |
+| `nsight.report_dir` | 可选，填写 `nsys --output` 的父目录。相对路径以启动目录为基准。未设置时不记录报告引用 |
+
+`global.ranks` / `all_ranks` 只控制哪些进程写 KiRL 记录和 NVTX，不过滤 `nsys`
+采集的 CUDA 事件。每个选中的 rank 都会标记自己的阶段，但窗口边界由控制 rank
+决定。不会额外等待其他 rank 或 GPU，边缘处可能截断异步 kernel 或较慢 rank 的工作。
+如需检查完整重叠关系，设 `capture_rank=null` 并从启动命令中去掉两个 `--capture-range*` 参数，
+短跑一次全程采集。独立启动的远端 worker 不在这棵进程树中。
+
+报告由 `nsys` 写出。配置目录后，每个成功结束的本地窗口只记一条 `pending`
+目录引用；多个 rank 可以指向同一目录，不等于生成了多份报告。未挂载外部采集器时，
+即使 CUDA API 调用成功也不能据此确认存在报告。后端异常记录为 `failed`，不重跑训练。
 
 ## 输出形式与目录
 
@@ -121,7 +181,9 @@ report.export(run_dir / "profile_report.json")
 
 ## 当前接入状态
 
-上述为现有 profiling API 的输出行为。训练代码目前已有 `train.microstep`
-和 vLLM `rollout` 阶段埋点，但尚未贯通 `step()`、`iteration()`、后端指标
-轮询及每 run 自动报告。`examples/train_grpo_gsm8k.py` 当前只解析并保存配置，
-不执行训练。因此仅修改 YAML 不会自动产生完整 profiling 结果。
+`SFTTrainer.train()` 和 `GRPOTrainer.train()` 使用 `on_step_begin` 时的
+`state.global_step` 作为从 0 开始的窗口编号。一次窗口包含所有 `train.microstep`、
+`train.optimizer` 和实际执行的 `weight_sync`。GRPO 还标记 `grpo.rollout`、
+其中的 `grpo.reward`、`grpo.policy_forward` 及启用 KL 时的 `grpo.reference_forward`。
+若调用者已经打开 `probe.iteration()`，Trainer 不再嵌套窗口。调用者仍负责关闭 Probe、
+轮询后端指标和汇总报告。`examples/train_grpo_gsm8k.py` 只验证和保存配置，不执行训练。

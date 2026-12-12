@@ -13,6 +13,7 @@ from typing import Protocol
 
 from .basic_profiler import ProfilerConfig
 from .records import CaptureContext, MetricRecord, StageRecord, TraceArtifact, record_dict, safe_component
+from .settings import ProfilerSettings, validate_capture_adapters
 from .sink import JsonlSink
 from ..utils.logging import Log
 
@@ -99,6 +100,8 @@ class Probe:
         names = [a.name for a in self.adapters]
         if len(set(names)) != len(names):
             raise ValueError("Adapter names must be unique per Probe")
+        if config.mode == "trace":
+            validate_capture_adapters(self.adapters)
         self.iteration_id = self.policy_version = self.capture_id = None
         self.update_step = 0
         self._active = []
@@ -296,9 +299,14 @@ class ProbeFactory(Protocol):
     def __call__(self, *, adapters: tuple) -> "Probe | NullProbe": ...
 
 
-def create_probe(config: ProfilerConfig, *, run_id: str, rank=0, role="train", adapters=(), algorithm=None):
+def create_probe(config: ProfilerConfig | ProfilerSettings, *, run_id: str, rank=0, role="train", adapters=(),
+                 algorithm=None):
+    """Pass full settings for global adapters, or a bare policy for manual injection."""
     if type(rank) is not int or rank < 0:
         raise ValueError("rank must be a non-negative integer")
-    if not config.selects_rank(rank):
+    policy = config.global_config if isinstance(config, ProfilerSettings) else config
+    if not policy.selects_rank(rank):
         return NullProbe(run_id=run_id, rank=rank, role=role, algorithm=algorithm)
-    return Probe(config, run_id=run_id, rank=rank, role=role, adapters=adapters, algorithm=algorithm)
+    if isinstance(config, ProfilerSettings):
+        adapters = (*config.global_adapters(), *adapters)
+    return Probe(policy, run_id=run_id, rank=rank, role=role, adapters=adapters, algorithm=algorithm)

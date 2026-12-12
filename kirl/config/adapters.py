@@ -173,6 +173,9 @@ def resolve_train_config(
     profiler_mapping = values["profiler"]
     global_profiler = profiler_mapping.setdefault("global", {})
     global_profiler["output_dir"] = _path(global_profiler.get("output_dir", "profile"), run_dir)
+    nsight = profiler_mapping.get("nsight", {})
+    if nsight.get("report_dir"):
+        nsight["report_dir"] = _path(nsight["report_dir"], root)
     vllm_profiler = profiler_mapping.get("vllm", {})
     if vllm_profiler.get("torch_profiler_dir"):
         vllm_profiler["torch_profiler_dir"] = _path(vllm_profiler["torch_profiler_dir"], root)

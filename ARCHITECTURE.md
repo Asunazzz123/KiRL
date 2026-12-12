@@ -51,7 +51,7 @@ Hydra CLI / YAML config
                          ▼
 ┌─────────────────────────────────────────────────────┐
 │  distributed/  FSDPBackend + FSDPConfig (FSDP/FSDP2)│
-│  profiler/     TorchProfilerAdapter                 │
+│  profiler/     Probe + Torch / vLLM / Nsight adapters│
 │  utils/logging Log                                  │
 └─────────────────────────────────────────────────────┘
 ```
@@ -150,7 +150,10 @@ Provides infrastructure shared across all RL trainers:
 | `store_metrics` | weighted accumulation buffer |
 | `log` | merge + cross-rank gather into Trainer pipeline |
 | `evaluate` | mode-switching wrapper |
+| `train` | Install the probe callback after algorithm callbacks for the duration of training |
 | `training_step` | `Log.bind` context wrapper |
+
+Profiling is separate from resource scheduling. The launcher owns the Nsight Systems session, the Trainer supplies update boundaries, and `Probe` selects ranks and iterations. Only `NsightProfilerAdapter` calls the CUDA profiler and emits NVTX ranges. A future actor runtime can launch sessions per worker and reuse these boundaries without moving training collectives or profiling policy into the scheduler.
 
 Policy export keeps each gathered tensor alive until the inference backend consumes it. FSDP1 uses `summon_full_params`, FSDP2 calls `DTensor.full_tensor()` per parameter, and ZeRO-3 uses `GatheredParameters`. DDP and single-device training yield the unwrapped parameters directly.
 

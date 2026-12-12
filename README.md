@@ -57,6 +57,7 @@ KiRL/
 │   ├── profiler/                # Non-blocking observation layer
 │   │   ├── basic_profiler.py   # ProfilerConfig (off/basic/sampled/trace)
 │   │   ├── fsdp_profiler.py    # TorchProfilerAdapter → chrome trace
+│   │   ├── nsight_profiler.py  # Nsight Systems capture control + NVTX
 │   │   ├── vllm_profiler.py    # VLLMProfilerAdapter → vLLM start/stop_profile
 │   │   ├── probe.py            # Probe / NullProbe / create_probe
 │   │   ├── records.py          # MetricRecord, StageRecord, TraceArtifact
@@ -110,6 +111,7 @@ A five-layer, non-blocking observation system:
 ProfilerSettings (Hydra adapter)
     ├── ProfilerConfig      →  Probe / NullProbe
     ├── TorchProfilerConfig →  TorchProfilerAdapter  (chrome trace)
+    ├── NsightProfilerConfig → NsightProfilerAdapter (external nsys session)
     └── VLLMProfilerConfig  →  VLLMProfilerAdapter   (injected engine)
                                      ↓
                               Probe.iteration() / .stage() / .metric()
@@ -121,7 +123,7 @@ ProfilerSettings (Hydra adapter)
                               build_report() → RunReport (JSON)
 ```
 
-`create_probe()` returns `NullProbe` for unselected ranks — same interface, zero overhead. Both `FSDPBackend` and `vLLMEngine` accept a `probe=` kwarg and wrap their critical sections (`fsdp.wrap`, `rollout`) with `probe.stage(...)`.
+`create_probe()` returns `NullProbe` for unselected ranks. Pass the full `ProfilerSettings` to mount global adapters. SFT and GRPO drive one window per Trainer update, including gradient accumulation and GRPO weight publication. See [Nsight Systems profiling](docs/kirl_profiler.md#nsight-systems) for a single-node `nsys profile` command and rank selection.
 
 ### Distributed
 

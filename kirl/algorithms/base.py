@@ -6,7 +6,7 @@ import math
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from numbers import Real
 from typing import Any, ClassVar, Literal, TypeAlias
 from accelerate.utils import gather_object
@@ -100,6 +100,29 @@ class ReferencePolicyCallback(TrainerCallback):
     def on_train_begin(self, args, state, control, **kwargs):
         self.trainer._prepare_reference_policy()
         return control
+
+
+class _ProfilerCallback(TrainerCallback):
+    """Span one zero-based Trainer update, including all microsteps and publication."""
+
+    def __init__(self, probe: Probe):
+        self.probe = probe
+        self.window = ExitStack()
+        self.optimizer_stage = ExitStack()
+
+    def on_step_begin(self, args, state, control, **kwargs):
+        self.probe.step(state.global_step)
+        self.window.enter_context(self.probe.iteration(state.global_step))
+
+    def on_pre_optimizer_step(self, args, state, control, **kwargs):
+        self.window.enter_context(self.optimizer_stage)
+        self.optimizer_stage.enter_context(self.probe.stage("train.optimizer"))
+
+    def on_optimizer_step(self, args, state, control, **kwargs):
+        self.optimizer_stage.close()
+
+    def on_step_end(self, args, state, control, **kwargs):
+        self.window.close()
 
 
 class _BaseTrainer(Trainer):
@@ -331,6 +354,18 @@ class _BaseTrainer(Trainer):
 
         for name, parameter in model.named_parameters():
             yield name, parameter.detach()
+
+    def train(self, *args: Any, **kwargs: Any):
+        """Register last so step-end weight sync runs inside the caller's probe."""
+        if not self._probe.enabled or self._probe.iteration_id is not None:
+            return super().train(*args, **kwargs)
+        callback = _ProfilerCallback(self._probe)
+        self.add_callback(callback)
+        try:
+            with callback.window:
+                return super().train(*args, **kwargs)
+        finally:
+            self.remove_callback(callback)
 
     def training_step(self, *args: Any, **kwargs: Any) -> torch.Tensor:
         """Attach update context without changing Trainer's loss/backward logic."""

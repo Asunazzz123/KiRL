@@ -322,9 +322,10 @@ class GRPOTrainer(_BaseTrainer):
         flat_solutions: list[str] = [sol for sol in solutions for _ in range(G)]
 
         # Aggregate rewards across all reward functions (mean, ignore None).
-        raw_rewards: list[list[float | None]] = [
-            fn(flat_texts, flat_solutions) for fn in self.reward_funcs
-        ]
+        with self._probe.stage("grpo.reward"):
+            raw_rewards: list[list[float | None]] = [
+                fn(flat_texts, flat_solutions) for fn in self.reward_funcs
+            ]
         agg_rewards: list[float] = []
         for i in range(B * G):
             vals = [r[i] for r in raw_rewards if r[i] is not None]
@@ -377,7 +378,7 @@ class GRPOTrainer(_BaseTrainer):
         solutions: list[str] = inputs["solution"]
 
         # --- rollout (no grad) ---
-        with torch.no_grad():
+        with self._probe.stage("grpo.rollout"), torch.no_grad():
             rollout, advantages, completion_ids = self._run_rollout(prompts, solutions)
 
         device = self.accelerator.device
@@ -403,7 +404,8 @@ class GRPOTrainer(_BaseTrainer):
         P = prompt_ids.shape[1]
 
         # --- policy forward ---
-        logits = model(input_ids=input_ids, attention_mask=attn_mask).logits
+        with self._probe.stage("grpo.policy_forward"):
+            logits = model(input_ids=input_ids, attention_mask=attn_mask).logits
         # Shift: predict token t from context up to t-1; slice response tokens only.
         shift_logits = logits[:, P - 1:-1, :]          # [B*G, T, V]
         log_probs = torch.nn.functional.log_softmax(shift_logits, dim=-1)
@@ -415,7 +417,7 @@ class GRPOTrainer(_BaseTrainer):
         ref_log_probs: torch.Tensor | None = None
         beta = self.algo_config["beta"]
         if beta > 0:
-            with torch.no_grad():
+            with self._probe.stage("grpo.reference_forward"), torch.no_grad():
                 ref_logits = self.reference_model(
                     input_ids=input_ids, attention_mask=attn_mask
                 ).logits

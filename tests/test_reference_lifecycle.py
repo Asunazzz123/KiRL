@@ -1,4 +1,5 @@
 """CPU checks for reference ownership and Trainer update boundaries."""
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,7 @@ from kirl.algorithms.base import _BaseTrainer, RolloutWeightSyncCallback, Refere
 from kirl.algorithms.grpo import GRPOTrainer
 from kirl.distributed.ref_policy import create_reference_policy, prepare_reference_policy
 from accelerate.utils import DistributedType
-from kirl.profiler import NullProbe
+from kirl.profiler import NullProbe, ProfilerConfig, create_probe
 from tests.test_fsdp_reference import _model, _tokenizer, _length_reward, RecordingBackend
 from kirl.datasets import BaseDataset
 from transformers import TrainingArguments
@@ -176,3 +177,45 @@ def test_train_accumulation_syncs_updated_values_once(tmp_path, beta):
         for name, value in trainer.reference_model.named_parameters():
             assert not value.requires_grad
             assert torch.equal(value, before[name])
+
+
+@pytest.mark.parametrize("fail_sync", [False, True])
+def test_probe_window_wraps_accumulation_and_publication(tmp_path, fail_sync):
+    class Backend(RecordingBackend):
+        def update_weight(self, named_params):
+            super().update_weight(named_params)
+            if fail_sync and len(self.syncs) == 2:
+                raise RuntimeError("publication failed")
+
+    policy = ProfilerConfig(mode="trace", trace_iterations=(1,), output_dir=str(tmp_path))
+    with create_probe(policy, run_id="updates") as probe:
+        trainer = GRPOTrainer(
+            _model(), reward_fn=_length_reward, probe=probe,
+            train_dataset=BaseDataset([{"prompt": "w1 w2", "solution": "w3"}] * 4),
+            processing_class=_tokenizer(), generation_backend=Backend(),
+            algo_config={"beta": 0.1, "group_size": 2},
+            args=TrainingArguments(
+                output_dir=str(tmp_path), use_cpu=True, max_steps=2,
+                gradient_accumulation_steps=2, per_device_train_batch_size=1,
+                remove_unused_columns=False, report_to="none", save_strategy="no", logging_strategy="no",
+            ),
+        )
+        callbacks = list(trainer.callback_handler.callbacks)
+        if fail_sync:
+            with pytest.raises(RuntimeError, match="publication failed"):
+                trainer.train()
+        else:
+            trainer.train()
+        assert trainer.callback_handler.callbacks == callbacks
+        assert probe.iteration_id is None
+        assert probe.metric("caller_still_owns_probe", 1)
+    records = [json.loads(line) for line in probe.record_path.read_text().splitlines()]
+    stages = [record for record in records if record["kind"] == "stage"]
+    for step in (0, 1):
+        window = [record for record in stages if record["iteration_id"] == step]
+        assert {record["update_step"] for record in window} == {step}
+        assert {record["capture_id"] for record in window} == {"iteration-1-capture-1" if step else None}
+        assert [record["data"]["name"] for record in window] == [
+            "grpo.reward", "grpo.rollout", "grpo.policy_forward", "grpo.reference_forward", "train.microstep",
+        ] * 2 + ["train.optimizer", "weight_sync", "iteration"]
+        assert window[-1]["data"]["failed"] == (fail_sync and step == 1)
