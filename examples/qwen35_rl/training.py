@@ -16,7 +16,7 @@ def load_model(source):
 
 def experiment_config(source, output, steps, lr, mode, *, stage="grpo",
                       group_size=4, completion_tokens=256, worker_python=None,
-                      slots_per_worker=None, gradient_accumulation_steps=1):
+                      slots_per_worker=None, gradient_accumulation_steps=1, enforce_eager=False):
     # Stage 5: translate experiment labels to the shared Stage 2 configuration.
     if mode not in ("fullgpu", "cpu-offload"):
         raise ValueError(f"Unknown optimizer mode {mode}")
@@ -39,7 +39,7 @@ def experiment_config(source, output, steps, lr, mode, *, stage="grpo",
             "backend": "vllm_ipc", "gpu_memory_utilization": 0.25,
             "tensor_parallel_size": 1, "max_model_len": max(1024, 512 + completion_tokens),
             "max_num_seqs": max(group_size, slots_per_worker or 0), "max_num_batched_tokens": max(1024, 512 + completion_tokens),
-            "enforce_eager": True,
+            "enforce_eager": enforce_eager,
         },
         "generation": {"max_new_tokens": completion_tokens, "temperature": 1.0, "top_p": 1.0},
         "ipc": {"language_model_only": True, "allowed_missing_prefixes": ["model.visual."]},

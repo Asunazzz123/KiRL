@@ -108,6 +108,22 @@ def _serve(conn, engine, allowed_missing_prefixes, listener):
             return
 
 
+def _execution_settings(llm):
+    """Report vLLM's resolved settings. Individual batches can still fall back to eager."""
+    config = getattr(llm.llm_engine, "vllm_config", None)
+    compilation = getattr(config, "compilation_config", None)
+    mode = getattr(compilation, "mode", None)
+    graph = getattr(compilation, "cudagraph_mode", None)
+    return {
+        "event": "vllm.execution_settings",
+        "enforce_eager": getattr(getattr(config, "model_config", None), "enforce_eager", None),
+        "compile_mode": getattr(mode, "name", mode),
+        "backend": getattr(compilation, "backend", None),
+        "cudagraph_mode": getattr(graph, "name", graph),
+        "capture_sizes": getattr(compilation, "cudagraph_capture_sizes", None),
+    }
+
+
 def main():
     # Stage 6: record the isolated worker runtime alongside its startup diagnostics.
     import vllm
@@ -118,7 +134,9 @@ def main():
     socket_path, config, allowed_missing = sys.argv[1:]
     with Listener(socket_path, family="AF_UNIX") as listener, listener.accept() as conn:
         try:
-            engine = vLLMEngine(vllm.LLM(**json.loads(config)))
+            llm = vllm.LLM(**json.loads(config))
+            print(json.dumps(_execution_settings(llm), default=str), flush=True)
+            engine = vLLMEngine(llm)
             uuid = _gpu_uuid(torch.device("cuda", 0))
         except Exception:
             conn.send((False, traceback.format_exc()))

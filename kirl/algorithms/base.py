@@ -1,25 +1,30 @@
 """Shared Trainer infrastructure for supervised and post-training algorithms."""
 from __future__ import annotations
 
-import torch
 import math
-
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from contextlib import ExitStack, closing, contextmanager
+from dataclasses import asdict, dataclass
 from numbers import Real
 from typing import Any, ClassVar, Literal, TypeAlias
+
+import torch
 from accelerate.utils import gather_object
 from transformers import (
-    Trainer, TrainingArguments, PreTrainedModel, AutoModelForCausalLM,
-    AutoTokenizer, PreTrainedTokenizerBase, TrainerCallback
+    AutoModelForCausalLM,
+    AutoTokenizer,
+    PreTrainedModel,
+    PreTrainedTokenizerBase,
+    Trainer,
+    TrainerCallback,
+    TrainingArguments,
 )
 
-from ..utils.logging import Log
 from ..datasets import BaseDataset
-from ..profiler import NullProbe, Probe
 from ..distributed.fsdp_config import FSDPConfig
 from ..distributed.training_backend import FSDPTrainingBackend, TrainingBackend
+from ..profiler import NullProbe, Probe
+from ..utils.logging import Log
 
 RewardFunc: TypeAlias = Callable[..., "list[float | None]"]
 
@@ -59,7 +64,7 @@ class RolloutData:
 
 class RolloutWeightSyncCallback(TrainerCallback):
     """
-    Sync policy weights to the rollout backend after each optimizer update.
+    Legacy adapter for external Trainer users. Native GRPO uses PolicyPublisher.
 
     Runs at Trainer's step-end boundary, after gradient accumulation and the
     optimizer step. Skips synchronization when the accelerator reports that
@@ -82,13 +87,11 @@ class RolloutWeightSyncCallback(TrainerCallback):
         return control
 
     def on_step_end(self, args, state, control, **kwargs):
-        if self.trainer.accelerator.optimizer_step_was_skipped:
-            return control
-
-        with self.trainer._probe.stage("weight_sync"):
-            with self.trainer._policy_params_for_rollout() as named_params:
-                self.trainer._generation_backend.update_weight(named_params)
+        if not self.trainer.accelerator.optimizer_step_was_skipped:
+            with self.trainer._probe.stage("weight_sync"), self.trainer._policy_params_for_rollout() as params:
+                self.trainer._generation_backend.update_weight(params)
         return control
+
 
 class ReferencePolicyCallback(TrainerCallback):
     """Prepare the frozen reference after Trainer prepares the policy."""
@@ -127,9 +130,9 @@ class _ProfilerCallback(TrainerCallback):
         self.window.close()
 
 
-class _BaseTrainer(Trainer):
+class _TrainingSupport:
     """
-    Common infrastructure, with the training loop owned by Transformers.
+    Shared validation, metric aggregation, reference ownership and parameter export.
     """
 
     _name: ClassVar[str] = "Base"
@@ -196,12 +199,6 @@ class _BaseTrainer(Trainer):
         self.reference_model: torch.nn.Module | None = None
         self._reference_prepared = False
 
-    def _prepare_for_training(self, max_steps, train_dataloader, resume_from_checkpoint):
-        prepare = super()._prepare_for_training
-        return self.training_backend.prepare_training(
-            self, lambda: prepare(max_steps, train_dataloader, resume_from_checkpoint)
-        )
-
     def _telemetry(self) -> dict[str, Any]:
         """Return runtime metadata and log it locally on the main process."""
         backend = "none"
@@ -259,24 +256,6 @@ class _BaseTrainer(Trainer):
             self._bind_rollout_policy()
         yield from self.training_backend.parameters(self, self._rollout_policy[1])
 
-    def train(self, *args: Any, **kwargs: Any):
-        """Register last so step-end weight sync runs inside the caller's probe."""
-        if not self._probe.enabled or self._probe.iteration_id is not None:
-            return super().train(*args, **kwargs)
-        callback = _ProfilerCallback(self)
-        self.add_callback(callback)
-        try:
-            with callback.window:
-                return super().train(*args, **kwargs)
-        finally:
-            self.remove_callback(callback)
-
-    def training_step(self, *args: Any, **kwargs: Any) -> torch.Tensor:
-        """Attach update context without changing Trainer's loss/backward logic."""
-        with Log.bind(**self._logging_context, phase="update", step=self.state.global_step):
-            with self._probe.stage("train.microstep"):
-                return super().training_step(*args, **kwargs)
-
     def store_metrics(
         self,
         metrics: Mapping[str, float | torch.Tensor],
@@ -310,19 +289,6 @@ class _BaseTrainer(Trainer):
             total, count = self._metrics[mode].get(name, (0.0, 0.0))
             self._metrics[mode][name] = (total + value * weight, count + weight)
 
-    def evaluate(self, *args: Any, **kwargs: Any) -> dict[str, float]:
-        """Keep evaluation metrics separate, including custom metric prefixes."""
-        previous = self._evaluating
-        self._evaluating = True
-        self._metrics["eval"].clear()
-        try:
-            with Log.bind(**self._logging_context, phase="eval", step=self.state.global_step):
-                return super().evaluate(*args, **kwargs)
-        finally:
-            self._evaluating = previous
-            self._metrics["eval"].clear()
-
-
     def log(self, logs: dict[str, float], *args: Any, **kwargs: Any) -> None:
         """
         Merge weighted algorithm metrics into Trainer's logging pipeline.
@@ -338,6 +304,9 @@ class _BaseTrainer(Trainer):
         for name, (total, count) in totals.items():
             key = f"eval_{name}" if mode == "eval" and not name.startswith("eval_") else name
             merged[key] = total / count
+        controller = getattr(self, "controller", None)
+        if controller is not None and mode == "train":
+            merged.update({f"rl/{key}": value for key, value in asdict(controller.state).items()})
         # Preserve Trainer's loss, timing and other standard metrics on collision.
         merged.update(logs)
         with Log.bind(**self._logging_context, phase="eval" if mode == "eval" else "update",
@@ -509,3 +478,43 @@ class _BaseTrainer(Trainer):
                 f"train_dataset must be a BaseDataset instance or None, "
                 f"got {type(dataset).__name__!r}"
             )
+
+
+class _BaseTrainer(_TrainingSupport, Trainer):
+    """Supervised training retains the Transformers loop."""
+
+    def _prepare_for_training(self, max_steps, train_dataloader, resume_from_checkpoint):
+        prepare = super()._prepare_for_training
+        return self.training_backend.prepare_training(
+            self, lambda: prepare(max_steps, train_dataloader, resume_from_checkpoint)
+        )
+
+    def train(self, *args: Any, **kwargs: Any):
+        """Register last so step-end weight sync runs inside the caller's probe."""
+        if not self._probe.enabled or self._probe.iteration_id is not None:
+            return super().train(*args, **kwargs)
+        callback = _ProfilerCallback(self)
+        self.add_callback(callback)
+        try:
+            with callback.window:
+                return super().train(*args, **kwargs)
+        finally:
+            self.remove_callback(callback)
+
+    def training_step(self, *args: Any, **kwargs: Any) -> torch.Tensor:
+        """Attach update context without changing Trainer's loss/backward logic."""
+        with Log.bind(**self._logging_context, phase="update", step=self.state.global_step):
+            with self._probe.stage("train.microstep"):
+                return super().training_step(*args, **kwargs)
+
+    def evaluate(self, *args: Any, **kwargs: Any) -> dict[str, float]:
+        """Keep evaluation metrics separate, including custom metric prefixes."""
+        previous = self._evaluating
+        self._evaluating = True
+        self._metrics["eval"].clear()
+        try:
+            with Log.bind(**self._logging_context, phase="eval", step=self.state.global_step):
+                return super().evaluate(*args, **kwargs)
+        finally:
+            self._evaluating = previous
+            self._metrics["eval"].clear()

@@ -96,7 +96,7 @@ class VLLMIPCBackend(GenerationBackend):
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (package_root, env.get("PYTHONPATH"))))
         worker_config = {key: value for key, value in asdict(config).items() if value is not None} | {
             "language_model_only": language_model_only,
-            "enable_prefix_caching": False,
+            "enable_prefix_caching": True,
             "distributed_executor_backend": "uni",
         }
         if slots_per_worker is not None:

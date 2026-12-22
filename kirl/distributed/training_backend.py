@@ -1,7 +1,6 @@
-"""Training backend hooks used by the Transformers training lifecycle."""
+"""Training backend hooks used by the training runtimes."""
 
 import torch
-from transformers import Trainer
 
 from .context import DistributedContext
 from .fsdp_backend import FSDPBackend
@@ -78,8 +77,8 @@ class FSDPTrainingBackend(TrainingBackend):
         self.policy = None
 
     def validate(self, trainer):
-        if not trainer.is_fsdp_enabled or not hasattr(Trainer, "_prepare_for_training"):
-            raise ValueError("KiRL FSDP needs the Trainer preparation hook and FSDP enabled")
+        if not trainer.is_fsdp_enabled:
+            raise ValueError("KiRL FSDP needs an enabled Accelerate FSDP plugin")
 
     def prepare_training(self, trainer, prepare):
         config = self.config
@@ -117,7 +116,7 @@ class FSDPTrainingBackend(TrainingBackend):
             self.policy = trainer.model
 
         # The model is already sharded and checkpoint wrappers are installed.
-        # Let Trainer register the policy and prepare optimizer/checkpoint state.
+        # Let Accelerate register the policy and prepare optimizer/checkpoint state.
         auto_wrap_policy = plugin.auto_wrap_policy
         plugin.auto_wrap_policy = None
         plugin.activation_checkpointing = False

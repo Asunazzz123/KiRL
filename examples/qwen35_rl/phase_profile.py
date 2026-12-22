@@ -13,7 +13,7 @@ class PhaseTiming(TrainerCallback):
         torch.cuda.synchronize()
         torch.distributed.barrier()
         self.probe.step(state.global_step)
-        self.started = self.microbatch_start = time.perf_counter()
+        self.started = self.rollout_start = time.perf_counter()
         self.rollout = self.wait = 0.0
         self.action_tokens = 0
         torch.cuda.reset_peak_memory_stats()
@@ -24,13 +24,10 @@ class PhaseTiming(TrainerCallback):
         torch.distributed.barrier()
         torch.cuda.synchronize()
         update_start = time.perf_counter()
-        self.rollout += done - self.microbatch_start
+        self.rollout += done - self.rollout_start
         self.wait += update_start - done
+        self.rollout_start = update_start
         self.action_tokens += int(mask.sum().item())
-
-    def on_substep_end(self, args, state, control, **kwargs):
-        torch.cuda.synchronize()
-        self.microbatch_start = time.perf_counter()
 
     def on_optimizer_step(self, args, state, control, **kwargs):
         torch.cuda.synchronize()

@@ -112,7 +112,7 @@ Task SFT supervises the full GSM8K answer. The evaluator scores the final number
 `####`. A stage with `kind: evaluate` can also evaluate an existing model independently.
 
 Each run writes `task.yaml`, resolved stage configs and a `manifest.json` under
-`output.root/<task>/<run_id>/`. Each stage has `checkpoints/` for Trainer resume state,
+`output.root/<task>/<run_id>/`. Each stage has `checkpoints/` for stage-specific resume state,
 `models/` for loadable exports, `metrics/` for step histories, `profile/` for traces
 and `logs/` for rank logs. To use another disk, set e.g. `output.roots.checkpoints`
 or `output.roots.models`. The override retains task, run and stage directories.
@@ -165,7 +165,11 @@ This command prints the Hydra configuration. Omit `--cfg job` to run the GSM8K t
 
 ## Architecture Highlights
 
-Hugging Face Trainer and Accelerate drive gradient accumulation and optimizer steps. KiRL collects rollouts inside `GRPOTrainer.compute_loss()`, computes rewards and the policy loss, and synchronizes weights to the embedded rollout backend after a successful update. Multi-node placement and policy-version scheduling are future work.
+GRPO uses KiRL’s [RLController](kirl/runtime/controller.py) and [TrainingRuntime](kirl/runtime/training.py).
+Each round collects fixed experience, accumulates gradients through Accelerate and publishes weights after a successful optimizer step.
+SFT continues to use Transformers Trainer. The GRPO pipeline resumes native Accelerate checkpoints (schema 2).
+Earlier HF Trainer checkpoints require the previous code path. Model-only exports retain the Hugging Face format.
+
 
 ### Configuration Layer
 
@@ -263,23 +267,8 @@ reward:  [gsm8k_reward, math_reward, external_model]
 ### New Algorithm
 
 1. Add the algorithm name to `registry.yaml` under `algo`.
-2. Create `kirl/algorithms/your_algo.py` and implement the trainer, inheriting
-   from `_BaseTrainer`.  Optionally register a config sentinel via the
-   `algorithms` registry:
-
-   ```python
-   # kirl/algorithms/your_algo.py
-   from dataclasses import dataclass
-   from kirl.algorithms import register_algo
-
-   @register_algo("your_algo")
-   @dataclass(frozen=True)
-   class YourAlgoConfig:
-       name: str = "your_algo"
-       cliprange: float = 0.2
-       # ... algo-specific fields
-   ```
-
+2. Implement the objective and experience preparation in `kirl/algorithms/your_algo.py`.
+   For online RL, follow `GRPOAlgorithm` and connect the batch adapter to `TrainingRuntime`.
 3. Add a Hydra config to `configs/algo/your_algo.yaml` and reference it in the
    experiment defaults.
 

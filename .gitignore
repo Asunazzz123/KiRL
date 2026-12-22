@@ -21,7 +21,7 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-
+test_script/
 
 # PyTorch
 *.pt
