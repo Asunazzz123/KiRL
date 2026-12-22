@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="116" viewBox="0 0 360 116" role="img" aria-label="KiRL">
+<title>KiRL</title>
+<style>@media (prefers-color-scheme: dark) { #word { fill: #F6F3FF } }</style>
+<defs>
+<linearGradient id="train" x2="0" y2="1"><stop stop-color="#9567F9"/><stop offset="1" stop-color="#7041D7"/></linearGradient>
+<linearGradient id="rollout"><stop stop-color="#BE8CF9"/><stop offset="1" stop-color="#7955EF"/></linearGradient>
+</defs>
+<rect x="10" y="10" width="24" height="96" rx="12" fill="url(#train)"/>
+<path fill="url(#rollout)" d="M83 19H69a4.5 4.5 0 0 1 0-9h21q6 0 6 6v19a4.5 4.5 0 0 1-9 0v-4L51 61l38 29a9 9 0 0 1-11 14L30 68q-8-7 0-14Z"/>
+<g id="word" fill="#241D36">
+<path d="M116 20h21v30l26-30h24l-30 36 31 40h-26l-25-33v33h-21Z"/>
+<circle cx="202" cy="27" r="11"/>
+<path d="M192 43h20v53h-20Z"/>
+<path fill-rule="evenodd" d="M222 20h33q31 0 31 25 0 17-16 23l18 28h-24l-14-25h-7v25h-21Zm21 17v18h11q11 0 11-9t-11-9Z"/>
+<path d="M294 20h21v59h35v17h-56Z"/>
+</g></svg>

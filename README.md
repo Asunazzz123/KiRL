@@ -1,9 +1,20 @@
-# KiRL
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/asset/readme/kirl-violet-dark.png">
+    <img src="docs/asset/readme/kirl-violet.png" width="270" alt="KiRL">
+  </picture>
+</h1>
 
-> _**K**nown or unknown, every path I explore bends toward one point._<br>
-> _**I**f the reward is ever in doubt, I'll keep running for it anyway._
+<p align="center">
+  KiRL is a lightweight framework for studying reinforcement learning in language models, from rollout to policy update.
+</p>
 
-An educational RL training engine for understanding bottom-level design patterns in reinforcement learning systems.
+<div align="center">
+  <p>
+    <em><strong>K</strong>nown or unknown, every path I explore bends toward one point.</em><br>
+    <em><strong>I</strong>f the reward is ever in doubt, I'll keep running for it anyway.</em>
+  </p>
+</div>
 
 ## Design Goals
 
