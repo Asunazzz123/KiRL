@@ -12,6 +12,15 @@ KL beta 0.01, temperature/top-p 1.0, seed 42. Data is the first 128 original
 GSM8K training examples, filtered by the prompt-token cap. Reward is exact
 numeric-answer accuracy. No synthetic reward or forced reward differences.
 
+## Rollout execution
+
+Both standard and slot rollouts use vLLM's native compilation and CUDA Graph
+policy by default. Pass `--enforce-eager` to `examples/train_grpo_qwen35_4b.py`
+or `examples/qwen35_rl/run.sh` for the eager baseline. This switch only affects
+inference. Inspect `vllm.execution_settings` in each `vllm-rank*.log` for the
+resolved modes and capture sizes. Check `cudaGraphLaunch` during steady-state
+decode in Nsight to confirm replay for the measured workload.
+
 ## Storage and preparation
 
 - `/root/models/qwen35-4b-base`: one copy of the official ModelScope weights.

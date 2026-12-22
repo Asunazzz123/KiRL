@@ -15,13 +15,14 @@ def load_model(source):
 
 
 def experiment_config(source, output, steps, lr, mode, *, stage="grpo",
-                      group_size=4, completion_tokens=256, worker_python=None):
+                      group_size=4, completion_tokens=256, worker_python=None,
+                      slots_per_worker=None, gradient_accumulation_steps=1, enforce_eager=False):
     # Stage 5: translate experiment labels to the shared Stage 2 configuration.
     if mode not in ("fullgpu", "cpu-offload"):
         raise ValueError(f"Unknown optimizer mode {mode}")
     values = {
         "output_dir": str(output), "num_steps": steps, "batch_size": 1,
-        "gradient_accumulation_steps": 1, "seed": 42, "deterministic": False,
+        "gradient_accumulation_steps": gradient_accumulation_steps, "seed": 42, "deterministic": False,
         "log_interval": 1,
         "algo": {"name": stage, "group_size": group_size, "beta": 0.01},
         "engine": {
@@ -37,8 +38,8 @@ def experiment_config(source, output, steps, lr, mode, *, stage="grpo",
         "rollout": {
             "backend": "vllm_ipc", "gpu_memory_utilization": 0.25,
             "tensor_parallel_size": 1, "max_model_len": max(1024, 512 + completion_tokens),
-            "max_num_seqs": group_size, "max_num_batched_tokens": max(1024, 512 + completion_tokens),
-            "enforce_eager": True,
+            "max_num_seqs": max(group_size, slots_per_worker or 0), "max_num_batched_tokens": max(1024, 512 + completion_tokens),
+            "enforce_eager": enforce_eager,
         },
         "generation": {"max_new_tokens": completion_tokens, "temperature": 1.0, "top_p": 1.0},
         "ipc": {"language_model_only": True, "allowed_missing_prefixes": ["model.visual."]},
@@ -47,6 +48,8 @@ def experiment_config(source, output, steps, lr, mode, *, stage="grpo",
             "ddp_timeout": 1800, "dataloader_num_workers": 0, "dataloader_pin_memory": False,
         },
     }
+    if slots_per_worker is not None:
+        values["ipc"]["slots_per_worker"] = slots_per_worker
     if worker_python is not None:
         values["ipc"]["worker_python"] = str(worker_python)
     return resolve_train_config(values, external_inputs=True)

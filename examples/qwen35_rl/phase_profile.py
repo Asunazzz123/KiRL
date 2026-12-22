@@ -13,7 +13,9 @@ class PhaseTiming(TrainerCallback):
         torch.cuda.synchronize()
         torch.distributed.barrier()
         self.probe.step(state.global_step)
-        self.started = time.perf_counter()
+        self.started = self.rollout_start = time.perf_counter()
+        self.rollout = self.wait = 0.0
+        self.action_tokens = 0
         torch.cuda.reset_peak_memory_stats()
 
     def rollout_complete(self, mask):
@@ -21,15 +23,19 @@ class PhaseTiming(TrainerCallback):
         done = time.perf_counter()
         torch.distributed.barrier()
         torch.cuda.synchronize()
-        self.update_start = time.perf_counter()
-        self.probe.metric('rollout_seconds', done - self.started, unit='s')
-        self.probe.metric('rollout_wait_seconds', self.update_start - done, unit='s')
-        self.probe.metric('action_tokens', int(mask.sum().item()), unit='tokens')
+        update_start = time.perf_counter()
+        self.rollout += done - self.rollout_start
+        self.wait += update_start - done
+        self.rollout_start = update_start
+        self.action_tokens += int(mask.sum().item())
 
     def on_optimizer_step(self, args, state, control, **kwargs):
         torch.cuda.synchronize()
-        self.optimizer_end = time.perf_counter()
-        self.probe.metric('update_seconds', self.optimizer_end - self.update_start, unit='s')
+        optimizer_end = time.perf_counter()
+        self.probe.metric('rollout_seconds', self.rollout, unit='s')
+        self.probe.metric('rollout_wait_seconds', self.wait, unit='s')
+        self.probe.metric('action_tokens', self.action_tokens, unit='tokens')
+        self.probe.metric('update_seconds', optimizer_end - self.started - self.rollout - self.wait, unit='s')
 
     def on_step_end(self, args, state, control, **kwargs):
         # Registered after the Trainer's weight publication callback.

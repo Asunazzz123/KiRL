@@ -217,7 +217,9 @@ def test_probe_window_wraps_accumulation_and_publication(tmp_path, fail_sync):
         window = [record for record in stages if record["iteration_id"] == step]
         assert {record["update_step"] for record in window} == {step}
         assert {record["capture_id"] for record in window} == {"iteration-1-capture-1" if step else None}
-        assert [record["data"]["name"] for record in window] == [
-            "grpo.reward", "grpo.rollout", "grpo.policy_forward", "grpo.reference_forward", "train.microstep",
-        ] * 2 + ["train.optimizer", "weight_sync", "iteration"]
+        assert [record["data"]["name"] for record in window] == (
+            ["grpo.reward", "grpo.rollout"] * 2
+            + ["grpo.policy_forward", "grpo.reference_forward", "train.microstep"] * 2
+            + ["train.optimizer", "weight_sync", "iteration"]
+        )
         assert window[-1]["data"]["failed"] == (fail_sync and step == 1)

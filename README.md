@@ -1,9 +1,20 @@
-# KiRL
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/asset/readme/kirl-violet-dark.png">
+    <img src="docs/asset/readme/kirl-violet.png" width="270" alt="KiRL">
+  </picture>
+</h1>
 
-> _**K**nown or unknown, every path I explore bends toward one point._<br>
-> _**I**f the reward is ever in doubt, I'll keep running for it anyway._
+<p align="center">
+  KiRL is a lightweight framework for studying reinforcement learning in language models, from rollout to policy update.
+</p>
 
-An educational RL training engine for understanding bottom-level design patterns in reinforcement learning systems.
+<div align="center">
+  <p>
+    <em><strong>K</strong>nown or unknown, every path I explore bends toward one point.</em><br>
+    <em><strong>I</strong>f the reward is ever in doubt, I'll keep running for it anyway.</em>
+  </p>
+</div>
 
 ## Design Goals
 
@@ -112,7 +123,7 @@ Task SFT supervises the full GSM8K answer. The evaluator scores the final number
 `####`. A stage with `kind: evaluate` can also evaluate an existing model independently.
 
 Each run writes `task.yaml`, resolved stage configs and a `manifest.json` under
-`output.root/<task>/<run_id>/`. Each stage has `checkpoints/` for Trainer resume state,
+`output.root/<task>/<run_id>/`. Each stage has `checkpoints/` for stage-specific resume state,
 `models/` for loadable exports, `metrics/` for step histories, `profile/` for traces
 and `logs/` for rank logs. To use another disk, set e.g. `output.roots.checkpoints`
 or `output.roots.models`. The override retains task, run and stage directories.
@@ -125,6 +136,36 @@ highest accuracy export, choosing the earliest step on ties. Set `save_interval`
 for resumable checkpoints. The offline report command reads metrics and profiles without
 loading model weights.
 
+### Single-node slot rollout
+
+To enable centralized scheduling for the GSM8K task, append these overrides to the
+task command above.
+
+```bash
+shared.gradient_accumulation_steps=4 stages.grpo.config.ipc.slots_per_worker=4
+```
+
+The direct Qwen example accepts `--gradient-accumulation-steps 4 --slots-per-worker 4`.
+The default `null` keeps rank-local generation. Use one TP=1 vLLM worker per GPU, a
+shared local filesystem for Unix sockets, and the same slot mode on every rank.
+Capacity must fit `rollout.max_num_seqs`. An unset sequence limit defaults to the
+slot count in this mode.
+
+Rank 0 collects prompts for one optimizer update over Gloo. For two GPUs, one
+prompt per microbatch, four accumulation steps and four samples per prompt,
+the queue holds 32 completions for eight concurrent slots. Rank 0 stripes the initial
+requests across workers and refills each freed slot until the queue drains. It
+returns groups to their original training ranks in prompt and sample order. Each
+rank scores and trains its original microbatches before publishing the next policy.
+The last running request still determines when training can start.
+
+For comparisons, hold the batch size, accumulation and sampling budget fixed.
+Rank 0 records `rollout.worker_completions`, `rollout.worker_tokens`,
+`rollout.worker_elapsed_seconds` and `rollout.worker_tail_wait_seconds` in the
+profiler with a `worker` label. Tail wait measures the time between the worker's
+last completion and the last completion across all workers, as observed by the
+scheduler. The Trainer barrier timer starts after group redistribution.
+
 ### Inspect the GRPO configuration
 
 ```bash
@@ -135,7 +176,11 @@ This command prints the Hydra configuration. Omit `--cfg job` to run the GSM8K t
 
 ## Architecture Highlights
 
-Hugging Face Trainer and Accelerate drive gradient accumulation and optimizer steps. KiRL collects rollouts inside `GRPOTrainer.compute_loss()`, computes rewards and the policy loss, and synchronizes weights to the embedded rollout backend after a successful update. Multi-node placement and policy-version scheduling are future work.
+GRPO uses KiRL’s [RLController](kirl/runtime/controller.py) and [TrainingRuntime](kirl/runtime/training.py).
+Each round collects fixed experience, accumulates gradients through Accelerate and publishes weights after a successful optimizer step.
+SFT continues to use Transformers Trainer. The GRPO pipeline resumes native Accelerate checkpoints (schema 2).
+Earlier HF Trainer checkpoints require the previous code path. Model-only exports retain the Hugging Face format.
+
 
 ### Configuration Layer
 
@@ -233,23 +278,8 @@ reward:  [gsm8k_reward, math_reward, external_model]
 ### New Algorithm
 
 1. Add the algorithm name to `registry.yaml` under `algo`.
-2. Create `kirl/algorithms/your_algo.py` and implement the trainer, inheriting
-   from `_BaseTrainer`.  Optionally register a config sentinel via the
-   `algorithms` registry:
-
-   ```python
-   # kirl/algorithms/your_algo.py
-   from dataclasses import dataclass
-   from kirl.algorithms import register_algo
-
-   @register_algo("your_algo")
-   @dataclass(frozen=True)
-   class YourAlgoConfig:
-       name: str = "your_algo"
-       cliprange: float = 0.2
-       # ... algo-specific fields
-   ```
-
+2. Implement the objective and experience preparation in `kirl/algorithms/your_algo.py`.
+   For online RL, follow `GRPOAlgorithm` and connect the batch adapter to `TrainingRuntime`.
 3. Add a Hydra config to `configs/algo/your_algo.yaml` and reference it in the
    experiment defaults.
 

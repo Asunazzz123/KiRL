@@ -1,31 +1,122 @@
 """GRPO algorithm implementation."""
-import torch
 import warnings
-
 from collections.abc import Mapping
-from typing import Any
-from transformers import PreTrainedModel, TrainingArguments, PreTrainedTokenizerBase
+from dataclasses import dataclass
+from typing import Any, ClassVar
 
-from .core_algo import compute_grpo_policy_loss
-from .base import _BaseTrainer, RewardFunc, RolloutData, RolloutWeightSyncCallback, ReferencePolicyCallback
-from ..engine.inference.base import GenerationBackend, GenerationConfig
+import torch
+from transformers import PreTrainedModel, PreTrainedTokenizerBase, TrainingArguments
+
+from ..datasets import BaseDataset, RLDataCollator
 from ..distributed.fsdp_config import FSDPConfig
 from ..distributed.training_backend import TrainingBackend
-from ..datasets import BaseDataset, RLDataCollator
-from ..utils.logging import Log
+from ..engine.inference.base import GenerationBackend, GenerationConfig
 from ..profiler.probe import NullProbe, Probe
+from ..rollout.runtime import RolloutRuntime, RolloutWindow
+from ..runtime import RLController
+from ..runtime.training import TrainingRuntime
+from .base import ReferencePolicyCallback, RewardFunc, RolloutData, _TrainingSupport
+from .core_algo import compute_grpo_policy_loss
 
 
+@dataclass(frozen=True)
+class GRPOExperience:
+    prompts: list[str]
+    rollout: RolloutData
+    advantages: torch.Tensor
+    completion_ids: torch.Tensor
+    round_id: int | None
+    policy_version: int
 
-class GRPOTrainer(_BaseTrainer):
-    _ALGO_DEFAULTS = {
+
+class GRPOAlgorithm:
+    """Group-relative normalization and clipped policy objective."""
+
+    def __init__(self, config):
+        self.config = config
+
+    def advantages(self, rewards):
+        groups = rewards.view(-1, self.config["group_size"])
+        centered = groups - groups.mean(dim=1, keepdim=True)
+        return (centered / (groups.std(dim=1, unbiased=False, keepdim=True) + 1e-8)).flatten()
+
+    def compute_loss(
+        self,
+        log_probs: torch.Tensor,
+        old_log_probs: torch.Tensor,
+        advantages: torch.Tensor,
+        response_mask: torch.Tensor,
+        ref_log_probs: torch.Tensor | None = None,
+        *,
+        clip_range: float,
+        beta: float,
+        loss_normalize: str,
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        """Compute GRPO clipped surrogate loss with optional KL penalty.
+
+        Delegates the clipped surrogate to ``compute_grpo_policy_loss`` and
+        adds the reference-policy KL estimator exp(delta) - delta - 1 when
+        ``beta > 0``, where delta = log(pi_ref) - log(pi). Both terms use
+        the requested token or sequence reduction over valid response tokens.
+
+        Args:
+            log_probs: Current policy log-probs, shape ``[B, T]``.
+            old_log_probs: Rollout log-probs (detached), shape ``[B, T]``.
+            advantages: Group-normalised advantages, shape ``[B]``.
+            response_mask: Boolean mask over response tokens, shape ``[B, T]``.
+            ref_log_probs: Reference policy log-probs, shape ``[B, T]``.
+                Required when ``beta > 0``, ignored otherwise.
+            clip_range: PPO clip epsilon.
+            beta: KL penalty coefficient. Pass ``0`` to skip KL entirely.
+            loss_normalize: ``"token"`` or ``"sequence"`` reduction mode.
+
+        Returns:
+            A ``(loss, metadata)`` pair. ``metadata`` contains per-token
+            diagnostic scalars suitable for ``store_metrics``.
+        """
+        reduction = "token_mean" if loss_normalize == "token" else "sequence_mean"
+        loss, metadata = compute_grpo_policy_loss(
+            log_probs=log_probs,
+            old_log_probs=old_log_probs,
+            advantages=advantages,
+            response_mask=response_mask,
+            clip_eps=clip_range,
+            reduction=reduction,
+        )
+        if beta > 0:
+            if ref_log_probs is None:
+                raise ValueError("ref_log_probs is required when beta > 0")
+            mask = response_mask.bool()
+            # Mask before exponentiation so padding cannot overflow the estimator.
+            delta = torch.where(
+                mask, ref_log_probs.detach().float() - log_probs.float(), 0.0
+            )
+            kl = torch.expm1(delta) - delta
+            token_counts = mask.sum(dim=-1)
+            if reduction == "sequence_mean":
+                kl_per_seq = kl.sum(dim=-1) / token_counts.clamp_min(1)
+                mean_kl = kl_per_seq.sum() / (token_counts > 0).sum().clamp_min(1)
+            else:
+                mean_kl = kl.sum() / mask.sum().clamp_min(1)
+            kl_loss = beta * mean_kl
+            loss = loss + kl_loss
+            metadata["policy/kl"] = kl_loss.detach()
+        return loss, metadata
+
+
+class GRPOTrainer(_TrainingSupport, TrainingRuntime):
+    """Compatibility entry point for the native KiRL synchronous runtime."""
+
+    _name = "GRPO"
+
+    _ALGO_DEFAULTS: ClassVar[dict] = {
         "group_size": 4,
         "beta": 0.1,
         "cliprange": 0.2,
         "loss_normalization": "token",
         "advantage_normalization": "group",
     }
-    _GENERATION_DEFAULTS = {
+    _GENERATION_DEFAULTS: ClassVar[dict] = {
         "temperature": 1.0,
         "top_p": 0.9,
         "max_new_tokens": 256,
@@ -91,7 +182,9 @@ class GRPOTrainer(_BaseTrainer):
             self.add_callback(ReferencePolicyCallback(self))
         self._setup_generation(backend=generation_backend)
         self._initialize_rollout_state()
-        self.add_callback(RolloutWeightSyncCallback(self)) # Registor Callback hook
+        self.rollout = RolloutRuntime(self._generation_backend, self._generation_config, tokenizer)
+        self.algorithm = GRPOAlgorithm(self.algo_config)
+        self.controller = RLController[GRPOExperience]()
 
     def _setup_generation(
         self,
@@ -155,7 +248,6 @@ class GRPOTrainer(_BaseTrainer):
                 UserWarning,
                 stacklevel=2,
             )
-        # Both reductions exist in core_algo; Trainer wiring remains unfinished.
         if algo["loss_normalization"] not in ("token", "sequence"):
             raise ValueError("loss_normalization must be 'token' or 'sequence'")
         if algo["advantage_normalization"] != "group":
@@ -165,110 +257,43 @@ class GRPOTrainer(_BaseTrainer):
         return args
 
     def _initialize_rollout_state(self) -> None:
-        """Set up per-step and cross-step rollout buffers used by the RL loop.
-
-        Validates that a generation backend is available and pre-allocates the
-        containers that ``compute_loss`` fills each step:
-
-        - ``self._current_rollout``: the in-flight ``RolloutData`` for the
-          current training step, replaced each rollout.
-        - ``self._advantage_stats``: running mean/std of rewards across steps,
-          reserved for future advantage normalization variants. Unused while
-          ``advantage_normalization == "group"`` but kept as a stable hook.
-
-        Raises:
-            RuntimeError: If no ``generation_backend`` was provided. GRPO
-                requires online sampling; a missing backend is detected here
-                rather than deep inside ``compute_loss``.
-        """
+        """Validate online sampling before starting a round."""
         if self._generation_backend is None:
             raise RuntimeError(
                 "GRPOTrainer requires a generation_backend for online rollout. "
                 "Pass one via the generation_backend constructor argument."
             )
-        self._current_rollout: RolloutData | None = None
-        self._advantage_stats: dict[str, float] = {"mean": 0.0, "std": 1.0, "count": 0.0}
         self.logger.info(
             "Rollout state initialized (group_size=%d, beta=%.4f)",
             self.algo_config["group_size"], self.algo_config["beta"],
             extra={"event": "grpo.rollout_state.init", "phase": "init", "step": 0},
         )
 
-    def grpo_loss(
-        self,
-        log_probs: torch.Tensor,
-        old_log_probs: torch.Tensor,
-        advantages: torch.Tensor,
-        response_mask: torch.Tensor,
-        ref_log_probs: torch.Tensor | None = None,
-        *,
-        clip_range: float,
-        beta: float,
-        loss_normalize: str,
-    ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
-        """Compute GRPO clipped surrogate loss with optional KL penalty.
+    @torch.no_grad()
+    def _collect_experience(self, batches, state, *, evaluation=False):
+        window = self.rollout.window(batches)
+        offset = 0
+        for prompts, solutions in batches:
+            with self._probe.stage("grpo.rollout"):
+                rollout, advantages, ids = self._run_rollout(prompts, solutions, window=window, offset=offset)
+            yield GRPOExperience(prompts, rollout, advantages, ids,
+                                 None if evaluation else state.round_id, state.policy_version)
+            offset += len(prompts)
 
-        Delegates the clipped surrogate to ``compute_grpo_policy_loss`` and
-        adds the reference-policy KL estimator exp(delta) - delta - 1 when
-        ``beta > 0``, where delta = log(pi_ref) - log(pi). Both terms use
-        the requested token or sequence reduction over valid response tokens.
-
-        Args:
-            log_probs: Current policy log-probs, shape ``[B, T]``.
-            old_log_probs: Rollout log-probs (detached), shape ``[B, T]``.
-            advantages: Group-normalised advantages, shape ``[B]``.
-            response_mask: Boolean mask over response tokens, shape ``[B, T]``.
-            ref_log_probs: Reference policy log-probs, shape ``[B, T]``.
-                Required when ``beta > 0``, ignored otherwise.
-            clip_range: PPO clip epsilon.
-            beta: KL penalty coefficient. Pass ``0`` to skip KL entirely.
-            loss_normalize: ``"token"`` or ``"sequence"`` reduction mode.
-
-        Returns:
-            A ``(loss, metadata)`` pair. ``metadata`` contains per-token
-            diagnostic scalars suitable for ``store_metrics``.
-        """
-        reduction = "token_mean" if loss_normalize == "token" else "sequence_mean"
-        loss, metadata = compute_grpo_policy_loss(
-            log_probs=log_probs,
-            old_log_probs=old_log_probs,
-            advantages=advantages,
-            response_mask=response_mask,
-            clip_eps=clip_range,
-            reduction=reduction,
-        )
-        if beta > 0:
-            if ref_log_probs is None:
-                raise ValueError("ref_log_probs is required when beta > 0")
-            mask = response_mask.bool()
-            # Mask before exponentiation so padding cannot overflow the estimator.
-            delta = torch.where(
-                mask, ref_log_probs.detach().float() - log_probs.float(), 0.0
-            )
-            kl = torch.expm1(delta) - delta
-            token_counts = mask.sum(dim=-1)
-            if reduction == "sequence_mean":
-                kl_per_seq = kl.sum(dim=-1) / token_counts.clamp_min(1)
-                mean_kl = kl_per_seq.sum() / (token_counts > 0).sum().clamp_min(1)
-            else:
-                mean_kl = kl.sum() / mask.sum().clamp_min(1)
-            kl_loss = beta * mean_kl
-            loss = loss + kl_loss
-            metadata["policy/kl"] = kl_loss.detach()
-        return loss, metadata
-
-    # Training Step inherit from _BaseTrainer
-    # def training_step(self, model, inputs, num_items_in_batch=None) -> torch.Tensor:
-    #     """Run a Trainer step and sync updated weights to the rollout backend."""
-    #     loss = super().training_step(model, inputs, num_items_in_batch)
-    #     self._generation_backend.update_weight(self._iter_policy_params())
-    #     return loss
-
+    @torch.no_grad()
+    def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
+        batches = [(inputs["prompt"], inputs["solution"])]
+        experience = next(self._collect_experience(batches, self.controller.state, evaluation=True))
+        loss = self.compute_loss(model, {"experience": experience})
+        return loss.detach(), None, None
 
     def _run_rollout(
         self,
         prompts: list[str],
         solutions: list[str],
+        *,
+        window: RolloutWindow | None = None,
+        offset: int = 0,
     ) -> tuple[RolloutData, torch.Tensor, torch.Tensor]:
         """Generate group responses, score them, and return normalised rollout data.
 
@@ -285,16 +310,7 @@ class GRPOTrainer(_BaseTrainer):
         G = self.algo_config["group_size"]
         tokenizer = self.processing_class
 
-        # The generation backend consumes unpadded token lists, not attention masks.
-        enc = tokenizer(prompts, return_tensors="pt", padding=True, truncation=False)
-        # Use the mask rather than token IDs: pad_token_id may also be EOS.
-        prompt_token_ids: list[list[int]] = [
-            ids[mask.bool()].tolist()
-            for ids, mask in zip(enc["input_ids"], enc["attention_mask"])
-        ]
-
-        # Generate G completions per prompt → list of B*G GenerationOutput.
-        outputs = self._generation_backend.generate(prompt_token_ids, self._generation_config)
+        outputs = self.rollout.generate(prompts, window, offset)
 
         # Regroup: (B, G) of completion token ids and rollout log-probs.
         B = len(prompts)
@@ -340,14 +356,8 @@ class GRPOTrainer(_BaseTrainer):
             vals = [r[i] for r in raw_rewards if r[i] is not None]
             agg_rewards.append(sum(vals) / len(vals) if vals else 0.0)
 
-        # Group-normalise advantages: shape [B*G] with values broadcast back.
-        eps = 1e-8
         reward_t = torch.tensor(agg_rewards, dtype=torch.float32)
-        advantages = torch.zeros_like(reward_t)
-        for b in range(B):
-            sl = slice(b * G, (b + 1) * G)
-            grp = reward_t[sl]
-            advantages[sl] = (grp - grp.mean()) / (grp.std(unbiased=False) + eps)
+        advantages = self.algorithm.advantages(reward_t)
 
         return RolloutData(
             rewards=reward_t,
@@ -363,17 +373,7 @@ class GRPOTrainer(_BaseTrainer):
         return_outputs: bool = False,
         **kwargs,
     ) -> torch.Tensor:
-        """Run one GRPO step: rollout → advantage → policy loss + KL.
-
-        Args:
-            model: The active (possibly wrapped) policy model.
-            inputs: Batch dict from the data collator; must contain
-                ``"prompt"`` (list of str) and ``"solution"`` (list of str).
-            return_outputs: Unused; kept for Trainer API compatibility.
-
-        Returns:
-            Scalar loss tensor with gradient attached.
-        """
+        """Score a fixed microbatch without generating or advancing the round."""
         if self.algo_config["beta"] > 0 and (
             self.reference_model is None or not self._reference_prepared
         ):
@@ -383,12 +383,11 @@ class GRPOTrainer(_BaseTrainer):
                 "requires explicit preparation after policy setup."
             )
 
-        prompts: list[str] = inputs["prompt"]
-        solutions: list[str] = inputs["solution"]
-
-        # --- rollout (no grad) ---
-        with self._probe.stage("grpo.rollout"), torch.no_grad():
-            rollout, advantages, completion_ids = self._run_rollout(prompts, solutions)
+        experience: GRPOExperience = inputs["experience"]
+        prompts = experience.prompts
+        rollout = experience.rollout
+        completion_ids = experience.completion_ids
+        advantages = experience.advantages
 
         device = self.accelerator.device
         completion_ids = completion_ids.to(device)
@@ -402,7 +401,6 @@ class GRPOTrainer(_BaseTrainer):
         prompt_ids = enc["input_ids"].to(device)       # [B, P]
         prompt_mask = enc["attention_mask"].to(device)  # [B, P]
         G = self.algo_config["group_size"]
-        B = len(prompts)
 
         # Repeat each prompt G times to align with completions.
         prompt_ids = prompt_ids.repeat_interleave(G, dim=0)    # [B*G, P]
@@ -437,7 +435,7 @@ class GRPOTrainer(_BaseTrainer):
                 ).squeeze(-1)
 
         # --- loss ---
-        loss, metadata = self.grpo_loss(
+        loss, metadata = self.algorithm.compute_loss(
             log_probs=log_probs,
             old_log_probs=old_log_probs,
             advantages=advantages,

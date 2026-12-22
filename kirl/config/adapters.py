@@ -190,6 +190,12 @@ def resolve_train_config(
         _choice("reward.type", values["reward"]["type"], tuple(_REG["reward"]))
     _number("reward.format_weight", values["reward"]["format_weight"], inclusive=True)
     ipc_options = dict(values["ipc"])
+    slots = ipc_options.pop("slots_per_worker")
+    if slots is not None:
+        _integer("ipc.slots_per_worker", slots)
+        if rollout["max_num_seqs"] is not None and slots > rollout["max_num_seqs"]:
+            raise ValueError("ipc.slots_per_worker exceeds rollout.max_num_seqs")
+        ipc_options["slots_per_worker"] = slots
     _integer("ipc.chunk_bytes", ipc_options["chunk_bytes"], 8)
     for name in ("startup_timeout", "rpc_timeout"):
         _number(f"ipc.{name}", ipc_options[name])

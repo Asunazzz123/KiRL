@@ -41,3 +41,28 @@ def test_sft_manifest_requires_matching_run_optimizer_and_stage(tmp_path):
         path.write_text(json.dumps({**manifest, **changed}), encoding="utf-8")
         with pytest.raises(ValueError, match="does not belong"):
             require_sft_export(tmp_path, "run-a", "fullgpu")
+
+
+@pytest.mark.parametrize("slots", [None, 4])
+@pytest.mark.parametrize("options, eager", [({}, False), ({"enforce_eager": True}, True)])
+def test_rollout_execution_mode(tmp_path, slots, options, eager):
+    config = experiment_config("qwen-source", tmp_path, 2, 1e-6, "fullgpu",
+                               slots_per_worker=slots, **options)
+    assert config.resolved["rollout"]["enforce_eager"] is eager
+    assert config.rollout.enforce_eager is eager
+    assert not config.training_args.get("torch_compile", False)
+
+
+def test_worker_reports_resolved_execution_modes():
+    from types import SimpleNamespace
+
+    from kirl.engine.inference.vllm_ipc_worker import _execution_settings
+
+    compilation = SimpleNamespace(mode=SimpleNamespace(name="VLLM_COMPILE"), backend="inductor",
+                                  cudagraph_mode=SimpleNamespace(name="FULL_AND_PIECEWISE"),
+                                  cudagraph_capture_sizes=[1, 2, 4])
+    config = SimpleNamespace(model_config=SimpleNamespace(enforce_eager=False), compilation_config=compilation)
+    settings = _execution_settings(SimpleNamespace(llm_engine=SimpleNamespace(vllm_config=config)))
+    assert settings["compile_mode"] == "VLLM_COMPILE"
+    assert settings["cudagraph_mode"] == "FULL_AND_PIECEWISE"
+    assert settings["capture_sizes"] == [1, 2, 4]

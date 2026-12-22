@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 import torch
 import torch.distributed as dist
 
+from ...rollout.scheduler import generate_slots
 from ...profiler.probe import NullProbe, Probe
 from .base import GenerationBackend, GenerationConfig, GenerationOutput
 from .cuda_ipc import export_cuda_buffer, iter_weight_buffers
@@ -49,6 +50,7 @@ class VLLMIPCBackend(GenerationBackend):
         probe: Probe | NullProbe | None = None,
         language_model_only: bool = False,
         allowed_missing_prefixes: tuple[str, ...] = (),
+        slots_per_worker: int | None = None,
         startup_timeout: float = 900,
         rpc_timeout: float = 300,
     ):
@@ -61,6 +63,13 @@ class VLLMIPCBackend(GenerationBackend):
         device = device if device is not None else torch.device("cuda")
         if device.type != "cuda":
             raise ValueError("CUDA IPC requires a CUDA device.")
+        self.slots_per_worker = slots_per_worker
+        self.slot_group = None
+        if slots_per_worker is not None:
+            if type(slots_per_worker) is not int or slots_per_worker < 1:
+                raise ValueError("slots_per_worker must be a positive integer")
+            if config.max_num_seqs is not None and slots_per_worker > config.max_num_seqs:
+                raise ValueError("slots_per_worker exceeds max_num_seqs")
         self.device = torch.device("cuda", device.index if device.index is not None else torch.cuda.current_device())
         self.gpu_uuid = _gpu_uuid(self.device)
         self.chunk_bytes = chunk_bytes
@@ -87,9 +96,11 @@ class VLLMIPCBackend(GenerationBackend):
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (package_root, env.get("PYTHONPATH"))))
         worker_config = {key: value for key, value in asdict(config).items() if value is not None} | {
             "language_model_only": language_model_only,
-            "enable_prefix_caching": False,
+            "enable_prefix_caching": True,
             "distributed_executor_backend": "uni",
         }
+        if slots_per_worker is not None:
+            worker_config.setdefault("max_num_seqs", slots_per_worker)
         try:
             with Path(log_path).open("w") as log:
                 self._process = subprocess.Popen(
@@ -127,7 +138,19 @@ class VLLMIPCBackend(GenerationBackend):
 
     def generate(self, prompt_token_ids: Sequence[Sequence[int]], config: GenerationConfig) -> list[GenerationOutput]:
         with self.probe.stage("vllm.generate_rpc"):
-            return self._call("generate", (prompt_token_ids, config, self.version))
+            if self.slots_per_worker is None:
+                return self._call("generate", (prompt_token_ids, config, self.version))
+            if not dist.is_initialized() and int(os.environ.get("WORLD_SIZE", 1)) > 1:
+                raise RuntimeError("Initialize the training process group before multi-rank slot rollout")
+            if self.slot_group is None and dist.is_initialized() and dist.get_world_size() > 1:
+                if int(os.environ.get("LOCAL_WORLD_SIZE", dist.get_world_size())) != dist.get_world_size():
+                    raise ValueError("Slot scheduling supports a single node")
+                self.slot_group = dist.new_group(backend="gloo")
+            try:
+                return generate_slots(self, prompt_token_ids, config)
+            except BaseException:
+                self._abort()
+                raise
 
     def update_weight(self, named_params: Iterable[tuple[str, torch.Tensor]]) -> None:
         version = self.version + 1
@@ -176,6 +199,9 @@ class VLLMIPCBackend(GenerationBackend):
             self._process.wait()
             self._process = None
         self._work_dir.cleanup()
+        if self.slot_group is not None and dist.is_initialized():
+            dist.destroy_process_group(self.slot_group)
+            self.slot_group = None
 
     def close(self):
         try:

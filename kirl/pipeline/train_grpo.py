@@ -13,9 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from transformers import PreTrainedModel, TrainerCallback, TrainingArguments
+from transformers import PreTrainedModel, TrainingArguments
 
-from ..algorithms.base import ReferencePolicyCallback, RolloutWeightSyncCallback
 from ..algorithms.grpo import GRPOTrainer
 from ..config import TrainConfig
 from ..datasets import BaseDataset
@@ -23,8 +22,9 @@ from ..datasets.factory import build_dataset
 from ..distributed.training_backend import training_backend
 from ..engine.checkpoint import export_hf_model, run_on_main
 from ..profiler import create_probe
-from .profiling import pipeline_adapters
+from ..runtime import RLState
 from .models import load_tokenizer
+from .profiling import pipeline_adapters
 from .rewards import gsm8k_reward, math_accuracy_reward
 
 _RESUME_MANIFEST = "kirl_resume.json"
@@ -37,6 +37,7 @@ class GRPOTrainResult:
     global_step: int
     export_dir: Path | None
     policy_version: int | None
+    rl_state: RLState
 
 
 def _reference_digest(model: PreTrainedModel) -> str:
@@ -55,7 +56,7 @@ def _reference_digest(model: PreTrainedModel) -> str:
 
 def _resume_contract(config, model):
     return {
-        "kind": "trainer_checkpoint", "schema_version": 1,
+        "kind": "kirl_accelerate_checkpoint", "schema_version": 2,
         "reference_sha256": _reference_digest(model) if config.algo_config.get("beta", 0.1) > 0 else None,
         "algo_config": config.algo_config,
         "generation_config": config.generation_config,
@@ -72,11 +73,15 @@ def _validate_resume(path, contract):
     if path is None:
         return
     checkpoint = Path(path)
-    required = [checkpoint / "trainer_state.json", checkpoint / "scheduler.pt", checkpoint / _RESUME_MANIFEST]
-    if any(not item.is_file() for item in required) or not list(checkpoint.glob("optimizer*")):
-        raise ValueError("resume_from_checkpoint requires a full KiRL Trainer checkpoint, not an HF export")
-    if not list(checkpoint.glob("rng_state*.pth")):
-        raise ValueError("Trainer checkpoint has no RNG state")
+    if (checkpoint / "scheduler.pt").exists() and not (checkpoint / "scheduler.bin").exists():
+        raise ValueError("Legacy HF Trainer checkpoints require the previous training path. "
+                         "Native GRPO resumes KiRL Accelerate checkpoints (schema 2).")
+    required = [checkpoint / name for name in
+                ("trainer_state.json", "scheduler.bin", "rl_state.json", "cursor.json", _RESUME_MANIFEST)]
+    if any(not item.is_file() for item in required) or not list(checkpoint.glob("*optim*")):
+        raise ValueError("resume_from_checkpoint requires a full KiRL Accelerate checkpoint, not an HF export")
+    if not list(checkpoint.glob("random_states_*.pkl")):
+        raise ValueError("KiRL checkpoint has no RNG state")
     actual = json.loads((checkpoint / _RESUME_MANIFEST).read_text(encoding="utf-8"))
     if actual != json.loads(json.dumps(contract)):
         raise ValueError("Resume requires the original reference model and unchanged algorithm/sampling/optimizer config")
@@ -91,24 +96,6 @@ def _runtime_versions():
             result[package] = "source checkout"
     return result
 
-
-class _RuntimeCallback(TrainerCallback):
-    def __init__(self, trainer, contract):
-        self.trainer = trainer
-        self.contract = contract
-
-    def on_train_begin(self, args, state, control, **kwargs):
-        # Stage 4: Trainer has restored/wrapped the policy before this event.
-        with self.trainer._probe.stage("weight_sync.initial"):
-            with self.trainer._policy_params_for_rollout() as params:
-                self.trainer._generation_backend.update_weight(params)
-        return control
-
-    def on_save(self, args, state, control, **kwargs):
-        # Stage 4: metadata accompanies Trainer's optimizer/scheduler/RNG checkpoint.
-        path = Path(args.output_dir) / f"checkpoint-{state.global_step}" / _RESUME_MANIFEST
-        run_on_main(self.trainer, lambda: path.write_text(json.dumps(self.contract, indent=2), encoding="utf-8"))
-        return control
 
 def _make_backend(config, args, probe, log_dir=None):
     # Stage 1/4: importing this entry never imports vLLM into the Trainer interpreter.
@@ -192,12 +179,8 @@ def train_grpo(
             probe=probe, optimizer_cls_and_kwargs=config.optimizer_cls_and_kwargs,
             training_backend=training_backend(config.resolved["engine"]),
         )
-        runtime = _RuntimeCallback(trainer, contract)
-        # Keep reference preparation and update publication before experiment callbacks.
-        registered = trainer.callback_handler.callbacks
-        boundary = max((i for i, callback in enumerate(registered)
-                        if isinstance(callback, (ReferencePolicyCallback, RolloutWeightSyncCallback))), default=-1) + 1
-        registered.insert(boundary, runtime)
+        trainer.publish_initial = True
+        trainer.resume_contract = contract
         for callback in callbacks:
             trainer.add_callback(callback)
         run_on_main(trainer, lambda: (output / "runtime_versions.json").write_text(
@@ -205,7 +188,7 @@ def train_grpo(
         result = trainer.train(resume_from_checkpoint=resume)
         exported = export_hf_model(trainer, export_dir, metadata=export_metadata) if export_dir is not None else None
         return GRPOTrainResult(dict(result.metrics), trainer.state.global_step, exported,
-                               getattr(generation_backend, "version", None))
+                               getattr(generation_backend, "version", None), trainer.controller.checkpoint())
     finally:
         # Stage 4: attempt every owned cleanup; preserve the original training exception.
         active_error = sys.exc_info()[1]

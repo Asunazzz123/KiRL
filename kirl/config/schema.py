@@ -97,6 +97,7 @@ class OptimizerPlacementSchema:
 
 @dataclass
 class IPCSchema:
+    slots_per_worker: int | None = None
     worker_python: str | None = None
     chunk_bytes: int = 256 * 1024**2
     startup_timeout: float = 900.0

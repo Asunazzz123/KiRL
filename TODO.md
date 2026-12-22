@@ -8,7 +8,7 @@
 
 ### 1. Thin multi-GPU runtime and profiling
 
-- [ ] Let GRPO consume a fixed rollout batch while preserving its existing Trainer entry point. Define collect, update and publish boundaries.
+- [x] Let GRPO consume a fixed rollout batch while preserving its existing Trainer entry point. Define collect, update and publish boundaries.
 - [ ] Describe the training group and rollout replicas independently: device IDs, placement and tensor-parallel size. Keep gradient collectives inside the training backend.
 - [ ] Tag trajectories with policy version and group ID. Publish only after a successful update and wait for all ranks of each serving replica to acknowledge the new version. Verify two consecutive rounds and an overflow skip.
 - [ ] Add a reproducible launcher and profile rollout, update, weight publication and queue wait. Compare two-card colocation with four-card separation using the same two training ranks, two TP=1 replicas and token budget. Report critical-path time, peak memory and action tokens per GPU-second.

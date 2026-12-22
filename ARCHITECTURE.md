@@ -2,8 +2,7 @@
 
 ## Design Intent
 
-KiRL is an educational RL training engine built on top of HuggingFace Transformers
-`Trainer`. It explores:
+KiRL is an educational RL training engine with a synchronous controller and Accelerate runtime. It explores the following questions.
 - How to decouple algorithm logic (GRPO/PPO/DPO policy losses) from training infrastructure
 - How to separate online rollout generation (vLLM) from gradient-based policy updates
 - How FSDP/DDP sharding interacts with weight synchronization to an inference backend
@@ -15,7 +14,7 @@ KiRL is an educational RL training engine built on top of HuggingFace Transforme
 
 **Non-goals:**
 - Production-scale performance optimization (verl already does this)
-- A custom training loop — the loop is owned by Transformers `Trainer`
+- Reimplementing distributed primitives or the supervised Trainer loop
 - Complex distributed strategies beyond FSDP/DDP for training and TP for inference
 
 **Anti-goals:**
@@ -56,11 +55,9 @@ Hydra CLI / YAML config
 └─────────────────────────────────────────────────────┘
 ```
 
-The training loop is owned by Transformers `Trainer`; KiRL customizes it by
-subclassing `_BaseTrainer(Trainer)` and overriding `compute_loss` /
-`training_step`. Rollout generation is delegated to a `GenerationBackend`
-(vLLM) that runs without gradients and is synchronized after each optimizer
-step.
+KiRL owns the GRPO loop through `RLController.fit`. The GRPO entry point accepts
+Transformers `TrainingArguments` and experiment callbacks. Supervised fine-tuning
+continues to subclass Transformers `Trainer`.
 
 ---
 
@@ -128,15 +125,15 @@ Standard sample keys produced by all loaders:
 ## Layer 3: Algorithm (`kirl/algorithms/`)
 
 ```
-base.py        _BaseTrainer(Trainer) — shared infrastructure
-grpo.py        GRPOTrainer(_BaseTrainer)
+base.py        _TrainingSupport and supervised _BaseTrainer
+grpo.py        GRPOAlgorithm and GRPOTrainer(_TrainingSupport, TrainingRuntime)
 core_algo.py   compute_grpo_policy_loss, compute_ppo_policy_loss, compute_dpo_loss
 reward.py      math_accuracy_reward
 ```
 
-### `_BaseTrainer`
+### `_TrainingSupport`
 
-Provides infrastructure shared across all RL trainers:
+Shared utilities for supervised and RL training
 
 | Method | Role |
 |---|---|
@@ -149,30 +146,53 @@ Provides infrastructure shared across all RL trainers:
 | `_iter_policy_params` | `yield (name, tensor)` FSDP-aware |
 | `store_metrics` | weighted accumulation buffer |
 | `log` | merge + cross-rank gather into Trainer pipeline |
-| `evaluate` | mode-switching wrapper |
-| `train` | Install the probe callback after algorithm callbacks for the duration of training |
-| `training_step` | `Log.bind` context wrapper |
 
-Profiling is separate from resource scheduling. The launcher owns the Nsight Systems session, the Trainer supplies update boundaries, and `Probe` selects ranks and iterations. Only `NsightProfilerAdapter` calls the CUDA profiler and emits NVTX ranges. A future actor runtime can launch sessions per worker and reuse these boundaries without moving training collectives or profiling policy into the scheduler.
+Profiling is separate from resource scheduling. The launcher owns the Nsight Systems session, the training loop supplies update boundaries, and `Probe` selects ranks and iterations. Only `NsightProfilerAdapter` calls the CUDA profiler and emits NVTX ranges. A future actor runtime can launch sessions per worker and reuse these boundaries without moving training collectives or profiling policy into the scheduler.
 
 Policy export keeps each gathered tensor alive until the inference backend consumes it. FSDP1 uses `summon_full_params`, FSDP2 calls `DTensor.full_tensor()` per parameter, and ZeRO-3 uses `GatheredParameters`. DDP and single-device training yield the unwrapped parameters directly.
 
 ### `GRPOTrainer`
 
-A Trainer update may accumulate several microbatches:
+Each training rank runs the same synchronous controller. A round covers one
+gradient accumulation window, including the short window at an epoch boundary.
 
 ```
-training_step (overridden)
-  └─ super().training_step          Trainer forward/backward for one microbatch
-       └─ compute_loss
-            ├─ _run_rollout          tokenize → generate(G/prompt) →
-            │                        reward_funcs → group advantage normalise
-            ├─ policy forward        input_ids=[prompt‖completion] → log_probs [B*G,T]
-            ├─ reference forward     ref_log_probs [B*G,T]  (beta > 0 only)
-            └─ grpo_loss             clip surrogate + KL → (loss, metadata)
-RolloutWeightSyncCallback.on_step_end (after a successful optimizer update)
-  └─ _iter_policy_params → update_weight
+GRPOTrainer.train → TrainingRuntime.train
+  prepare model, optimizer, scheduler and data loader through Accelerate
+  restore checkpoint if supplied
+  RLController.fit
+    start → initial policy publication in train_grpo, prepare frozen reference
+    RLController.run_round
+      collect → RolloutRuntime.generate → reward → GRPOAlgorithm.advantages
+      microbatch → policy/reference forward → GRPOAlgorithm.compute_loss
+                 → Accelerator.backward(loss / actual_window_size)
+      optimizer_step → clip, step, advance scheduler on success, zero gradients
+      finish → PolicyPublisher.publish on success → commit round
+    after_round → logging, evaluation and checkpoint events
 ```
+
+Generation runs on the inference backend. Prepared batches stay on CPU until
+consumed. Slot mode issues one generation request for the window. Other backends
+retain one call per microbatch. Padding and group normalization remain local to
+each microbatch. Evaluation prepares separate experience and reports loss only.
+
+`trainer.controller.state` and `GRPOTrainResult.rl_state` expose four counters,
+also logged under `rl/`. The zero-based `round_id` advances after every completed
+attempt, including overflow. `optimizer_step` counts successful updates.
+`policy_version` advances after synchronous publication returns. The initial
+load of a fresh or restored policy leaves this logical version unchanged.
+`GRPOTrainResult.policy_version` remains the backend's session-local version.
+`consumed_samples` counts completions after backward across equally sized
+data-parallel ranks, including sampler padding and skipped optimizer attempts.
+
+At idle boundaries Accelerate saves policy, optimizer, scheduler, scaler (when
+present) and per-rank RNG state. KiRL records `rl_state.json`, `trainer_state.json`
+and `cursor.json`. Resume reconstructs the deterministic epoch sampler and skips
+consumed microbatches. Use the same ordered dataset and rank layout. The pipeline
+also validates the original reference and configuration in `kirl_resume.json`
+(schema 2). HF Trainer checkpoints from schema 1 require the previous training
+path. Model-only exports remain loadable through Transformers. An interrupted
+publication blocks the next collection until recovery from a completed checkpoint.
 
 **`_run_rollout`** returns `(RolloutData, advantages, completion_ids)`:
 - Tokenizes prompts, calls `GenerationBackend.generate` for `G` completions/prompt
@@ -180,7 +200,7 @@ RolloutWeightSyncCallback.on_step_end (after a successful optimizer update)
 - Decodes texts, calls each reward function, mean-aggregates (None-safe)
 - Group-normalises advantages: `A_i = (r_i − μ) / (σ + ε)` within each group of G
 
-**`grpo_loss`** delegates clipped surrogate to `compute_grpo_policy_loss` in
+**`GRPOAlgorithm.compute_loss`** delegates clipped surrogate to `compute_grpo_policy_loss` in
 `core_algo.py` and adds the KL term when `beta > 0`:
 
 ```
@@ -261,11 +281,11 @@ fsdp_backend.py   FSDPBackend — model wrapping, broadcast, optimizer offload
 Sharding unit is determined by `transformer_layer_cls` (e.g. `LlamaDecoderLayer`);
 the backend validates that at least one child module matches before wrapping.
 
-FSDP can offload model and gradient shards through its CPU offload policy. Separately, `HybridDeviceOptimizer` in `kirl/engine/optim.py` places optimizer subgroups on CPU or the parameter device and delegates updates to the selected algorithm. Trainer-managed FSDP wrapping runs through Accelerate.
+FSDP can offload model and gradient shards through its CPU offload policy. Separately, `HybridDeviceOptimizer` in `kirl/engine/optim.py` places optimizer subgroups on CPU or the parameter device and delegates updates to the selected algorithm. KiRL prepares sharded models before optimizer construction and uses Accelerate for distributed execution.
 
 ## Training and rollout placement
 
-Today each participating training rank enters the weight-export callback in the same order. The embedded vLLM backend synchronously loads the resulting parameter stream into its driver model. Configuring inference TP alone does not establish weight delivery to every worker of a separately placed replica.
+Today each participating training rank enters policy publication in the same order. The embedded vLLM backend synchronously loads the resulting parameter stream into its driver model. Configuring inference TP alone does not establish weight delivery to every worker of a separately placed replica.
 
 The planned thin runtime will schedule a training group and a pool of rollout replicas independently. A completed update will publish a policy version; each replica will acknowledge it before serving requests for that version. A replayable trajectory will carry token IDs, action masks, behavior logprobs and that version. OPD will score student actions with a frozen teacher, while an agent sandbox will supply tool observations between actions. See the [roadmap](TODO.md) for implementation and acceptance tasks.
 
@@ -294,7 +314,7 @@ resolve_train_config(cfg)
 ### Add a new algorithm
 1. Add name to `registry.yaml` under `algo:`
 2. Implement pure loss function in `core_algo.py`
-3. Subclass `_BaseTrainer`, override `compute_loss` (and `_run_rollout` if online)
+3. For online RL, implement experience preparation and loss as in `GRPOAlgorithm`, then adapt `TrainingRuntime` to the new batches.
 
 ### Add a new dataset
 1. Add name to `registry.yaml` under `dataset:`
@@ -314,7 +334,7 @@ resolve_train_config(cfg)
 3. **Single-node multi-GPU focus** for initial validation
 4. **Hydra for configuration** — `register_configs()` must be called before compose
 5. **No custom CUDA kernels** — keep implementation readable
-6. **HuggingFace Trainer owns the loop** — KiRL hooks in via `compute_loss` / `training_step`
+6. **KiRL owns RL scheduling** — Accelerate handles distributed execution and Transformers Trainer drives SFT.
 
 ---
 
