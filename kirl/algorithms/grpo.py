@@ -12,11 +12,19 @@ from ..distributed.fsdp_config import FSDPConfig
 from ..distributed.training_backend import TrainingBackend
 from ..engine.inference.base import GenerationBackend, GenerationConfig
 from ..profiler.probe import NullProbe, Probe
+from ..reward import RewardFunc, RewardInput, RewardManager
 from ..rollout.runtime import RolloutRuntime, RolloutWindow
 from ..runtime import RLController
 from ..runtime.training import TrainingRuntime
-from .base import ReferencePolicyCallback, RewardFunc, RolloutData, _TrainingSupport
+from .base import ReferencePolicyCallback, RolloutData, _TrainingSupport
 from .core_algo import compute_grpo_policy_loss
+
+
+@dataclass(frozen=True)
+class _GeneratedBatch:
+    completion_ids: torch.Tensor
+    response_mask: torch.Tensor
+    old_log_probs: torch.Tensor
 
 
 @dataclass(frozen=True)
@@ -126,7 +134,7 @@ class GRPOTrainer(_TrainingSupport, TrainingRuntime):
     def __init__(
         self,
         model: str | PreTrainedModel,
-        reward_fn: RewardFunc | list[RewardFunc] | None = None,
+        reward_fn: RewardManager | RewardFunc | list[RewardFunc] | None = None,
         train_dataset: BaseDataset | None = None,
         eval_dataset: BaseDataset | None = None,
         *,
@@ -161,7 +169,7 @@ class GRPOTrainer(_TrainingSupport, TrainingRuntime):
             padding_side="left",
             require_padding=True,
         )
-        self.reward_funcs = self._normalize_rewards(reward_fn)
+        self.reward_manager = RewardManager.from_functions(reward_fn)
         self._validate_dataset(train_dataset)
         if data_collator is None:
             data_collator = RLDataCollator()
@@ -273,12 +281,31 @@ class GRPOTrainer(_TrainingSupport, TrainingRuntime):
     def _collect_experience(self, batches, state, *, evaluation=False):
         window = self.rollout.window(batches)
         offset = 0
-        for prompts, solutions in batches:
-            with self._probe.stage("grpo.rollout"):
-                rollout, advantages, ids = self._run_rollout(prompts, solutions, window=window, offset=offset)
-            yield GRPOExperience(prompts, rollout, advantages, ids,
+        pending = []
+        with self.reward_manager.session() as submit:
+            for prompts, solutions in batches:
+                with self._probe.stage("grpo.rollout"):
+                    generated, samples = self._run_rollout(prompts, solutions, window=window, offset=offset)
+                    with self._probe.stage("grpo.reward_submit" if self.reward_manager.workers else "grpo.reward"):
+                        scores = submit(samples)
+                pending.append((prompts, generated, scores))
+                offset += len(prompts)
+
+        # Join in submission order, even if later microbatches completed first.
+        for prompts, generated, scores in pending:
+            result = scores.result()
+            for name, value, count in result.metrics():
+                self.store_metrics({name: value}, weight=count)
+            rewards = torch.tensor(result.scores, dtype=torch.float32)
+            rollout = RolloutData(
+                rewards=rewards,
+                log_probs=torch.zeros_like(generated.old_log_probs),
+                response_mask=generated.response_mask,
+                old_log_probs=generated.old_log_probs,
+                reward_output=result,
+            )
+            yield GRPOExperience(prompts, rollout, self.algorithm.advantages(rewards), generated.completion_ids,
                                  None if evaluation else state.round_id, state.policy_version)
-            offset += len(prompts)
 
     @torch.no_grad()
     def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
@@ -294,19 +321,8 @@ class GRPOTrainer(_TrainingSupport, TrainingRuntime):
         *,
         window: RolloutWindow | None = None,
         offset: int = 0,
-    ) -> tuple[RolloutData, torch.Tensor, torch.Tensor]:
-        """Generate group responses, score them, and return normalised rollout data.
-
-        Args:
-            prompts: Decoded prompt strings for the current batch, length ``B``.
-            solutions: Reference answers aligned with ``prompts``, length ``B``.
-
-        Returns:
-            A ``RolloutData`` instance on CPU with tensors of shape
-            ``[B * G, T]`` (log_probs, response_mask, old_log_probs) and
-            ``[B * G]`` (rewards), where ``G`` is ``group_size`` and ``T`` is
-            the padded completion length.
-        """
+    ) -> tuple[_GeneratedBatch, list[RewardInput]]:
+        """Return aligned training tensors and unpadded scoring inputs."""
         G = self.algo_config["group_size"]
         tokenizer = self.processing_class
 
@@ -316,9 +332,18 @@ class GRPOTrainer(_TrainingSupport, TrainingRuntime):
         B = len(prompts)
         completions_by_prompt: list[list[list[int]]] = [[] for _ in range(B)]
         logprobs_by_prompt: list[list[tuple[float, ...]]] = [[] for _ in range(B)]
+        if len(solutions) != B:
+            raise ValueError("Each prompt requires a solution")
         for out in outputs:
+            if not 0 <= out.prompt_index < B or not out.completion_token_ids or (
+                out.log_probs is None or len(out.log_probs) != len(out.completion_token_ids)
+            ):
+                raise ValueError("Invalid generation index or misaligned completion log probabilities")
             completions_by_prompt[out.prompt_index].append(list(out.completion_token_ids))
             logprobs_by_prompt[out.prompt_index].append(out.log_probs or ())
+
+        if any(len(group) != G for group in completions_by_prompt):
+            raise ValueError("Each prompt requires a complete reward group")
 
         # Pad completions to uniform length T across the whole batch.
         pad_id = tokenizer.pad_token_id
@@ -337,34 +362,17 @@ class GRPOTrainer(_TrainingSupport, TrainingRuntime):
                 response_masks.append([1] * len(ids) + [0] * pad_len)
                 old_lp_rows.append(list(lps) + [0.0] * pad_len)
 
-        # Flatten completion texts for reward functions: B*G strings.
-        flat_texts: list[str] = [
-            tokenizer.decode(ids, skip_special_tokens=True)
-            for group in completions_by_prompt
-            for ids in group
+        samples = [
+            RewardInput(prompt=prompts[i], completion=tokenizer.decode(ids, skip_special_tokens=True),
+                        solution=solutions[i], group_id=offset+i, sample_id=j, token_ids=tuple(ids))
+            for i, group in enumerate(completions_by_prompt)
+            for j, ids in enumerate(group)
         ]
-        # Each solution repeated G times to align with flat_texts.
-        flat_solutions: list[str] = [sol for sol in solutions for _ in range(G)]
-
-        # Aggregate rewards across all reward functions (mean, ignore None).
-        with self._probe.stage("grpo.reward"):
-            raw_rewards: list[list[float | None]] = [
-                fn(flat_texts, flat_solutions) for fn in self.reward_funcs
-            ]
-        agg_rewards: list[float] = []
-        for i in range(B * G):
-            vals = [r[i] for r in raw_rewards if r[i] is not None]
-            agg_rewards.append(sum(vals) / len(vals) if vals else 0.0)
-
-        reward_t = torch.tensor(agg_rewards, dtype=torch.float32)
-        advantages = self.algorithm.advantages(reward_t)
-
-        return RolloutData(
-            rewards=reward_t,
-            log_probs=torch.zeros(B * G, T),  # filled by compute_loss forward pass
-            response_mask=torch.tensor(response_masks, dtype=torch.float32),
-            old_log_probs=torch.tensor(old_lp_rows, dtype=torch.float32),
-        ), advantages, torch.tensor(padded_ids, dtype=torch.long)
+        return _GeneratedBatch(
+            torch.tensor(padded_ids, dtype=torch.long),
+            torch.tensor(response_masks, dtype=torch.float32),
+            torch.tensor(old_lp_rows, dtype=torch.float32),
+        ), samples
 
     def compute_loss(
         self,

@@ -35,7 +35,13 @@ KiRL/
 │   │   ├── ppo.py              # PPOTrainer (stub)
 │   │   ├── dpo.py              # DPOTrainer (stub)
 │   │   ├── sft.py              # SFTTrainer
-│   │   └── reward.py           # math_accuracy_reward
+│   │   └── reward.py           # Compatibility import for math_accuracy_reward
+│   ├── reward/                  # Scoring and aggregation
+│   │   ├── manager.py           # RewardManager and per-window scoring
+│   │   ├── protocol.py          # RewardInput, RewardTerm, RewardOutput
+│   │   ├── registry.py          # Built-in and custom scorers
+│   │   ├── model/               # HTTP model adapter
+│   │   └── reward/              # GSM8K, math, format, length
 │   ├── config/                  # Hydra schema + config adapter
 │   │   ├── schema.py           # TrainSchema dataclass (OmegaConf structured)
 │   │   ├── adapters.py         # resolve_train_config: validate + build TrainConfig
@@ -261,10 +267,8 @@ deterministic: true
 
 ## Adding New Components
 
-KiRL uses a YAML registry (`kirl/config/registry.yaml`) as the single source of
-truth for supported pluggable names. `resolve_train_config` reads it at import
-time, so the validation whitelist stays in sync automatically — no Python changes
-are needed in `adapters.py` when adding a new name.
+The YAML registry covers algorithms, engines, datasets and generation backends.
+Reward functions use a [Python registry](kirl/reward/registry.py) with explicit calling conventions.
 
 ```yaml
 # kirl/config/registry.yaml
@@ -272,8 +276,28 @@ algo:    [grpo, ppo, dpo]       # add your new algo name here
 engine:  [ddp, fsdp]
 dataset: [gsm8k, math]          # add your new dataset name here
 rollout: [vllm]
-reward:  [gsm8k_reward, math_reward, external_model]
 ```
+
+### Reward functions
+
+Pass an existing callable or a list of callables as `reward_fn`, or omit it to use the
+resolved reward configuration. The default preserves the mean of available scores.
+For a weighted combination, configure the individual components explicitly.
+
+```yaml
+reward:
+  aggregation: weighted_sum
+  functions:
+    - name: gsm8k_reward
+    - name: format_reward
+      weight: 0.1
+    - name: length_reward
+      weight: 0.05
+      kwargs: {budget: 192, decay: 64}
+```
+
+See the [reward guide](docs/rewards.md) for custom group scorers, per-function
+metrics, concurrent execution and the remote scoring protocol.
 
 ### New Algorithm
 

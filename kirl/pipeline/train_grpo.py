@@ -22,10 +22,10 @@ from ..datasets.factory import build_dataset
 from ..distributed.training_backend import training_backend
 from ..engine.checkpoint import export_hf_model, run_on_main
 from ..profiler import create_probe
+from ..reward import RewardManager
 from ..runtime import RLState
 from .models import load_tokenizer
 from .profiling import pipeline_adapters
-from .rewards import gsm8k_reward, math_accuracy_reward
 
 _RESUME_MANIFEST = "kirl_resume.json"
 
@@ -83,8 +83,11 @@ def _validate_resume(path, contract):
     if not list(checkpoint.glob("random_states_*.pkl")):
         raise ValueError("KiRL checkpoint has no RNG state")
     actual = json.loads((checkpoint / _RESUME_MANIFEST).read_text(encoding="utf-8"))
+    if "reward" not in actual:
+        warnings.warn("Legacy checkpoint lacks a reward configuration. Verify the original scorers before resuming.")
+        contract = {key: value for key, value in contract.items() if key != "reward"}
     if actual != json.loads(json.dumps(contract)):
-        raise ValueError("Resume requires the original reference model and unchanged algorithm/sampling/optimizer config")
+        raise ValueError("Resume requires the original reference model and unchanged algorithm/sampling/optimizer/reward config")
 
 
 def _runtime_versions():
@@ -109,7 +112,7 @@ def _make_backend(config, args, probe, log_dir=None):
 
 def train_grpo(
     config: TrainConfig, *, model: PreTrainedModel, tokenizer,
-    train_dataset: BaseDataset, reward_fn, eval_dataset: BaseDataset | None = None,
+    train_dataset: BaseDataset, reward_fn=None, eval_dataset: BaseDataset | None = None,
     generation_backend=None, probe=None,
     trainer_factory: Callable[..., GRPOTrainer] = GRPOTrainer, callbacks=(),
     log_dir: str | Path | None = None, export_dir: str | Path | None = None, export_metadata: dict | None = None,
@@ -131,7 +134,13 @@ def train_grpo(
     GRPOTrainer._validate_config(None, config.algo_config, config.generation_config)
     GRPOTrainer._validate_dataset(train_dataset)
     GRPOTrainer._validate_dataset(eval_dataset)
-    GRPOTrainer._normalize_rewards(reward_fn)
+    reward = config.resolved["reward"]
+    if reward_fn is None:
+        reward_fn = RewardManager.from_config(reward)
+    elif reward["functions"]:
+        raise ValueError("Choose either reward_fn or reward.functions")
+    else:
+        reward_fn = RewardManager.from_functions(reward_fn, aggregation=reward["aggregation"], workers=reward["workers"])
     if train_dataset is None or len(train_dataset) == 0 or tokenizer is None:
         raise ValueError("Provide a tokenizer and a nonempty training dataset")
     if generation_backend is not None and any(
@@ -157,6 +166,11 @@ def train_grpo(
 
     # Stage 4: reject incompatible resume inputs before launching workers.
     contract = _resume_contract(config, model)
+    contract["reward"] = {
+        "aggregation": reward_fn.aggregation,
+        "terms": [{"name": t.name, "mode": t.mode, "weight": t.weight, "kwargs": t.kwargs}
+                  for t in reward_fn.terms],
+    }
     resume = config.resolved.get("resume_from_checkpoint")
     _validate_resume(resume, contract)
     args = TrainingArguments(**config.training_args)
@@ -208,12 +222,8 @@ def train_grpo(
 run_grpo = train_grpo
 
 def run_grpo_stage(config, model, paths, history, probe):
-    rewards = {"gsm8k_reward": gsm8k_reward, "math_reward": math_accuracy_reward}
-    name = config.resolved["reward"]["type"]
-    if name not in rewards:
-        raise ValueError(f"Supply a custom reward to train_grpo() for {name!r}")
     tokenizer = load_tokenizer(config.resolved["engine"]["model_id"], "left")
     return train_grpo(config, model=model, tokenizer=tokenizer,
-                      train_dataset=build_dataset(config.resolved["dataset"]), reward_fn=rewards[name],
+                      train_dataset=build_dataset(config.resolved["dataset"]),
                       export_dir=paths.models / "final", log_dir=paths.logs, probe=probe,
                       callbacks=[history], trainer_factory=partial(history.trainer_factory, GRPOTrainer))

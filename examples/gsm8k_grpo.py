@@ -7,7 +7,6 @@ import torch
 from omegaconf import OmegaConf
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
-from kirl.reward.reward.gsm8k_reward import gsm8k_reward
 from kirl.datasets.factory import build_dataset
 from kirl.pipeline.train import train_grpo
 from kirl.utils.determinism import set_deterministic_training
@@ -50,4 +49,4 @@ def run_gsm8k(config, *, sft_checkpoint=None):
     # A final export is not called "best": best selection remains experiment policy.
     return train_grpo(config, model=model, tokenizer=tokenizer,
                       train_dataset=train_dataset, eval_dataset=eval_dataset,
-                      reward_fn=gsm8k_reward, export_dir=output / "final-model")
+                      export_dir=output / "final-model")

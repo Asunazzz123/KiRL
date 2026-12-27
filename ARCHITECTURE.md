@@ -128,7 +128,7 @@ Standard sample keys produced by all loaders:
 base.py        _TrainingSupport and supervised _BaseTrainer
 grpo.py        GRPOAlgorithm and GRPOTrainer(_TrainingSupport, TrainingRuntime)
 core_algo.py   compute_grpo_policy_loss, compute_ppo_policy_loss, compute_dpo_loss
-reward.py      math_accuracy_reward
+reward.py      compatibility import for math_accuracy_reward
 ```
 
 ### `_TrainingSupport`
@@ -140,7 +140,6 @@ Shared utilities for supervised and RL training
 | `_resolve_model` | `str \| PreTrainedModel → PreTrainedModel` |
 | `_resolve_tokenizer` | Load + configure padding |
 | `_prepare_reference_policy` | Prepare the frozen KL reference through Accelerate (single device, DDP or FSDP); DeepSpeed reference preparation is unsupported |
-| `_normalize_rewards` | `fn \| list[fn] → list[fn]` |
 | `_validate_dataset` | type check |
 | `_validate_config` | validate `TrainingArguments` |
 | `_iter_policy_params` | `yield (name, tensor)` FSDP-aware |
@@ -163,7 +162,7 @@ GRPOTrainer.train → TrainingRuntime.train
   RLController.fit
     start → initial policy publication in train_grpo, prepare frozen reference
     RLController.run_round
-      collect → RolloutRuntime.generate → reward → GRPOAlgorithm.advantages
+      collect → RolloutRuntime.generate → RewardManager → GRPOAlgorithm.advantages
       microbatch → policy/reference forward → GRPOAlgorithm.compute_loss
                  → Accelerator.backward(loss / actual_window_size)
       optimizer_step → clip, step, advance scheduler on success, zero gradients
@@ -194,11 +193,11 @@ also validates the original reference and configuration in `kirl_resume.json`
 path. Model-only exports remain loadable through Transformers. An interrupted
 publication blocks the next collection until recovery from a completed checkpoint.
 
-**`_run_rollout`** returns `(RolloutData, advantages, completion_ids)`:
-- Tokenizes prompts, calls `GenerationBackend.generate` for `G` completions/prompt
-- Regroups `GenerationOutput` by `prompt_index`, right-pads to uniform length `T`
-- Decodes texts, calls each reward function, mean-aggregates (None-safe)
-- Group-normalises advantages: `A_i = (r_i − μ) / (σ + ε)` within each group of G
+`_run_rollout` returns padded model inputs alongside one unpadded `RewardInput`
+per completion. The collection window submits batches to `RewardManager` and
+joins them in order before any gradient update. Raw components stay on the CPU
+in `rollout.reward_output`. Only `GRPOAlgorithm.advantages` normalizes the
+aggregated scores within each group. See [reward contracts](docs/rewards.md).
 
 **`GRPOAlgorithm.compute_loss`** delegates clipped surrogate to `compute_grpo_policy_loss` in
 `core_algo.py` and adds the KL term when `beta > 0`:
@@ -322,8 +321,8 @@ resolve_train_config(cfg)
 3. Add a `lambda cfg, split: ...` entry to `_LOADERS` in `factory.py`
 
 ### Add a new reward function
-1. Add name to `registry.yaml` under `reward:`
-2. Implement `fn(completions, solution, ...) -> list[float | None]` in `reward.py`
+1. Implement a batch, sample or group scorer and register it with `register_reward` before config resolution.
+2. Select the registered name in `reward.functions` or pass a `RewardManager` directly to the pipeline.
 
 ---
 

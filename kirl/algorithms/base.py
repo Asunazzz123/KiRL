@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, dataclass
 from numbers import Real
-from typing import Any, ClassVar, Literal, TypeAlias
+from typing import Any, ClassVar, Literal
 
 import torch
 from accelerate.utils import gather_object
@@ -24,10 +24,9 @@ from ..datasets import BaseDataset
 from ..distributed.fsdp_config import FSDPConfig
 from ..distributed.training_backend import FSDPTrainingBackend, TrainingBackend
 from ..profiler import NullProbe, Probe
+from ..reward import RewardFunc as RewardFunc
+from ..reward import RewardOutput
 from ..utils.logging import Log
-
-RewardFunc: TypeAlias = Callable[..., "list[float | None]"]
-
 
 _DISTRIBUTED_PLATFORM = {
     "FSDP"
@@ -51,6 +50,7 @@ class RolloutData:
     response_mask: torch.Tensor
     old_log_probs: torch.Tensor
     values: torch.Tensor = None
+    reward_output: RewardOutput | None = None
 
     def to(self,device):
         return RolloutData(
@@ -58,7 +58,8 @@ class RolloutData:
             log_probs=self.log_probs.to(device),
             response_mask=self.response_mask.to(device),
             old_log_probs=self.old_log_probs.to(device),
-            values = self.values.to(device) if self.values is not None else None
+            values = self.values.to(device) if self.values is not None else None,
+            reward_output=self.reward_output,
         )
 
 
@@ -386,21 +387,6 @@ class _TrainingSupport:
         if not math.isfinite(value):
             raise ValueError(f"{name} must be finite")
         return value
-
-    @staticmethod
-    def _normalize_rewards(
-        reward_fn: "RewardFunc | list[RewardFunc] | None",
-    ) -> "list[RewardFunc]":
-        """Normalize reward_fn input to a non-empty list of callables."""
-        if reward_fn is None:
-            raise ValueError("reward_fn is required; pass at least one reward function")
-        funcs: list[RewardFunc] = [reward_fn] if callable(reward_fn) else list(reward_fn)
-        if not funcs:
-            raise ValueError("reward_fn must contain at least one function")
-        for i, fn in enumerate(funcs):
-            if not callable(fn):
-                raise TypeError(f"reward_fn[{i}] must be callable")
-        return funcs
 
     @classmethod
     def _validate_generation_config(cls, config: Mapping[str, Any]) -> None:

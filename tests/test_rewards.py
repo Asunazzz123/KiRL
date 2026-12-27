@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from kirl.algorithms import reward
+from kirl.reward.reward import math_reward as reward
 from kirl.pipeline.rewards import math_accuracy_reward
 
 
