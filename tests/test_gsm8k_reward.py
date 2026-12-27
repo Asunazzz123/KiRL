@@ -1,6 +1,6 @@
 """Tests for gsm8k_reward."""
 import pytest
-from kirl.algorithms.gsm8k_reward import gsm8k_reward, _extract_gsm8k_answer
+from kirl.reward.reward.gsm8k_reward import gsm8k_reward, _extract_gsm8k_answer
 
 
 def test_correct():

@@ -3,7 +3,7 @@
 import torch
 from accelerate import PartialState
 
-from ..algorithms.gsm8k_reward import gsm8k_reward
+from ..reward.reward.gsm8k_reward import gsm8k_reward
 from .models import load_model, load_tokenizer
 
 

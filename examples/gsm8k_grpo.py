@@ -7,7 +7,7 @@ import torch
 from omegaconf import OmegaConf
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
-from kirl.algorithms.gsm8k_reward import gsm8k_reward
+from kirl.reward.reward.gsm8k_reward import gsm8k_reward
 from kirl.datasets.factory import build_dataset
 from kirl.pipeline.train import train_grpo
 from kirl.utils.determinism import set_deterministic_training
