@@ -15,6 +15,12 @@ class AlgoSchema:
     cliprange: float = 0.2
     loss_normalization: str = "token"
     advantage_normalization: str = "group"
+    clip_ratio: float = 0.2
+    value_clip_ratio: float = 0.2
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+    value_loss_coef: float = 0.5
+    entropy_coef: float = 0.01
     # SFT-specific; unused by GRPO/PPO/DPO
     max_seq_length: int = 2048
 

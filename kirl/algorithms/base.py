@@ -26,6 +26,7 @@ from ..distributed.training_backend import FSDPTrainingBackend, TrainingBackend
 from ..profiler import NullProbe, Probe
 from ..reward import RewardFunc as RewardFunc
 from ..reward import RewardOutput
+from ..runtime.training import TrainingRuntime
 from ..utils.logging import Log
 
 _DISTRIBUTED_PLATFORM = {
@@ -466,7 +467,11 @@ class _TrainingSupport:
             )
 
 
-class _BaseTrainer(_TrainingSupport, Trainer):
+class _BaseTrainer(_TrainingSupport, TrainingRuntime):
+    """Shared native runtime only. Each RL trainer owns its algorithm and experience lifecycle."""
+
+
+class _SupervisedTrainer(_TrainingSupport, Trainer):
     """Supervised training retains the Transformers loop."""
 
     def _prepare_for_training(self, max_steps, train_dataloader, resume_from_checkpoint):

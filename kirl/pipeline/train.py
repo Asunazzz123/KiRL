@@ -23,15 +23,16 @@ from ..config.schema import DatasetSchema
 from ..datasets.factory import build_dataset
 from ..engine.checkpoint import export_hf_model, run_on_main
 from ..profiler import create_probe
-from .profiling import pipeline_adapters
 from ..utils.determinism import set_deterministic_training
 from .artifacts import StagePaths, build_run_report, write_json
 from .evaluate import evaluate_accuracy
 from .models import load_model
+from .profiling import pipeline_adapters
 from .train_grpo import GRPOTrainResult, run_grpo_stage, train_grpo
+from .train_ppo import PPOTrainResult, run_ppo_stage, train_ppo
 from .train_sft import run_sft_stage
 
-__all__ = ["GRPOTrainResult", "run_task", "train_grpo"]
+__all__ = ["GRPOTrainResult", "PPOTrainResult", "run_task", "train_grpo", "train_ppo"]
 
 
 @dataclass
@@ -106,7 +107,7 @@ def _train(kind, config, paths, observer, rank, run_id):
     if config.resolved["deterministic"]:
         set_deterministic_training(config.resolved["seed"])
     model = load_model(source, dtype)
-    runner = {"sft": run_sft_stage, "grpo": run_grpo_stage}[kind]
+    runner = {"sft": run_sft_stage, "grpo": run_grpo_stage, "ppo": run_ppo_stage}[kind]
     final = paths.models / "final"
     with create_probe(
         config.profiler,
@@ -137,7 +138,7 @@ def _execute(kind, raw, paths, evaluation, rank, run_id, base, snapshot):
         }
         observer.candidates[0] = raw.engine.model_id
     else:
-        if kind == "grpo":
+        if kind in ("grpo", "ppo"):
             world = torch.distributed.get_world_size() if torch.distributed.is_initialized() else 1
             prompts = raw.get("prompts_per_batch", world * raw.get("batch_size", 8))
             if type(prompts) is not int or prompts <= 0 or prompts % world:
@@ -211,7 +212,7 @@ def run_task(task, *, base_dir=None):
     for stage, spec in stages.items():
         _name(stage)
         check_keys(spec, ("config", "evaluation", "kind"), stage)
-        if spec.get("kind", stage) not in ("sft", "grpo", "evaluate"):
+        if spec.get("kind", stage) not in ("sft", "grpo", "ppo", "evaluate"):
             raise ValueError(f"Unsupported stage kind for {stage}")
     output = task.get("output", {})
     check_keys(output, ("root", "roots", "run_id"), "output")

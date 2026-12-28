@@ -32,7 +32,7 @@ KiRL/
 │   │   ├── base.py             # _BaseTrainer: shared Trainer infrastructure
 │   │   ├── core_algo.py        # Loss kernels: GRPO, PPO, DPO, Dr.GRPO
 │   │   ├── grpo.py             # GRPOTrainer: rollout, rewards, advantages and policy loss
-│   │   ├── ppo.py              # PPOTrainer (stub)
+│   │   ├── ppo.py              # PPOAlgorithm and PPOTrainer
 │   │   ├── dpo.py              # DPOTrainer (stub)
 │   │   ├── sft.py              # SFTTrainer
 │   │   └── reward.py           # Compatibility import for math_accuracy_reward
@@ -108,7 +108,7 @@ uv sync
 
 ### Task recipes
 
-KiRL composes a task YAML and runs its SFT, GRPO and evaluation stages in the specified order.
+KiRL composes a task YAML and runs its SFT, GRPO, PPO and evaluation stages in the specified order.
 Run the Qwen3.5 GSM8K recipe on two GPUs from the repository root:
 
 ```bash
@@ -182,11 +182,25 @@ uv run python -m examples.train_grpo_gsm8k --cfg job engine=fsdp optimizer=hybri
 
 This command prints the Hydra configuration. Omit `--cfg job` to run the GSM8K training recipe with the configured model and dataset.
 
+### PPO
+
+`PPOTrainer` and `GRPOTrainer` each inherit directly from `_BaseTrainer`. Use
+`from kirl.pipeline.train import train_ppo` with a resolved PPO config, or
+inspect the existing GSM8K recipe with the PPO override.
+
+```bash
+uv run python -m examples.train_grpo_gsm8k algo=ppo --cfg job
+```
+
+Each round performs one joint actor and value update. Full checkpoints include
+the value head. Rollout publication and model exports contain only the actor.
+See [PPO training](ARCHITECTURE.md#ppotrainer) for the estimator and boundaries.
+
 ## Architecture Highlights
 
-GRPO uses KiRL’s [RLController](kirl/runtime/controller.py) and [TrainingRuntime](kirl/runtime/training.py).
+GRPO and PPO use KiRL’s [RLController](kirl/runtime/controller.py) and [TrainingRuntime](kirl/runtime/training.py).
 Each round collects fixed experience, accumulates gradients through Accelerate and publishes weights after a successful optimizer step.
-SFT continues to use Transformers Trainer. The GRPO pipeline resumes native Accelerate checkpoints (schema 2).
+SFT continues to use Transformers Trainer. The online pipelines resume native Accelerate checkpoints (schema 2).
 Earlier HF Trainer checkpoints require the previous code path. Model-only exports retain the Hugging Face format.
 
 
@@ -335,7 +349,8 @@ metrics, concurrent execution and the remote scoring protocol.
 | `SFTTrainer` | 🟡 In progress |
 | Training loop (`pipeline/train.py`) | 🔴 Stub |
 | MATH dataset | 🔴 Stub |
-| PPO / DPO trainers | 🔴 Stub |
+| PPOTrainer | Synchronous PPO with a shared value head and masked GAE |
+| DPO trainer | 🔴 Stub |
 
 See [TODO.md](TODO.md) for the full milestone roadmap.
 

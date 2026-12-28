@@ -8,7 +8,7 @@
 
 | 配置组 | 默认选择 | 如何使用 |
 | --- | --- | --- |
-| algo | grpo | 设置组内采样和策略损失。仓库也有 ppo.yaml，但它含有当前 AlgoSchema 未定义的字段，不能直接通过该入口组合 |
+| algo | grpo | 使用 algo=ppo 切换到独立的 PPOTrainer。两者分别配置采样与优势估计 |
 | dataset | gsm8k | 可切换 math，同时按数据集调整路径和筛选条件 |
 | engine | fsdp | 可切换 ddp，影响 Trainer 分布式参数 |
 | optimizer | native | 可切换 hybrid，使适配器生成可注入 Trainer 的混合设备优化器 |
@@ -29,6 +29,19 @@ uv run --no-sync python -m examples.train_grpo_gsm8k \
   engine.cpu_offload=false optimizer.cpu_ratio=0.5 \
   optimizer.sub_group_size=1000000 +optimizer.kwargs.eps=1e-7
 ```
+
+## PPO
+
+用 `uv run python -m examples.train_grpo_gsm8k algo=ppo --cfg job` 检查组合结果。
+任务 YAML 也可用 `kind: ppo` 选择 PPO。每轮使用一批固定轨迹，联合更新一次策略和价值头。
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| group_size / beta | 1 / 0 | 每个 prompt 的回答数，允许单条。beta 大于 0 时启用参考策略 KL 奖励 |
+| gamma / gae_lambda | 0.99 / 0.95 | 折扣因子和 GAE 系数 |
+| clip_ratio / value_clip_ratio | 0.2 / 0.2 | 分别裁剪策略比率和价值变化。cliprange 仅用于 GRPO |
+| value_loss_coef / entropy_coef | 0.5 / 0.01 | 价值损失系数和熵奖励系数 |
+| advantage_normalization | global | global 使用本轮跨 rank 的有效 token，batch 使用本地 microbatch，none 关闭归一化 |
 
 ## 训练、数据与生成
 

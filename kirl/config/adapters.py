@@ -84,7 +84,12 @@ def resolve_train_config(
     ``engine.model_id`` still identifies the model loaded by the rollout worker.
     """
     source = cfg if isinstance(cfg, DictConfig) else OmegaConf.create(dict(cfg))
-    validated = OmegaConf.merge(OmegaConf.structured(TrainSchema), source)
+    schema = OmegaConf.structured(TrainSchema)
+    if OmegaConf.select(source, "algo.name") == "ppo":
+        schema.algo.group_size = 1
+        schema.algo.beta = 0.0
+        schema.algo.advantage_normalization = "global"
+    validated = OmegaConf.merge(schema, source)
     values = OmegaConf.to_container(validated, resolve=True, throw_on_missing=True)
     algo, engine = values["algo"], values["engine"]
     generation, rollout = values["generation"], values["rollout"]
@@ -108,13 +113,24 @@ def resolve_train_config(
         _integer(name, values[name])
     _integer("seed", values["seed"], 0)
     _integer("dataset.seed", dataset["seed"], 0)
-    _integer("algo.group_size", algo["group_size"], 2)
+    is_ppo = algo["name"] == "ppo"
+    _integer("algo.group_size", algo["group_size"], 1 if is_ppo else 2)
     _number("algo.beta", algo["beta"], inclusive=True)
     _number("algo.cliprange", algo["cliprange"], inclusive=True)
     if algo["cliprange"] >= 1:
         raise ValueError("algo.cliprange must be < 1")
     _choice("algo.loss_normalization", algo["loss_normalization"], ("token", "sequence"))
-    _choice("algo.advantage_normalization", algo["advantage_normalization"], ("group",))
+    if is_ppo:
+        _choice("algo.advantage_normalization", algo["advantage_normalization"], ("global", "batch", "none"))
+        for key in ("gamma", "gae_lambda", "clip_ratio", "value_clip_ratio", "value_loss_coef", "entropy_coef"):
+            _number(f"algo.{key}", algo[key], inclusive=True)
+        if algo["gamma"] > 1 or algo["gae_lambda"] > 1 or algo["clip_ratio"] >= 1:
+            raise ValueError("PPO requires gamma and gae_lambda <= 1 and clip_ratio < 1")
+    else:
+        _choice("algo.advantage_normalization", algo["advantage_normalization"], ("group",))
+        # Preserve existing GRPO resume contracts.
+        for key in ("gamma", "gae_lambda", "clip_ratio", "value_clip_ratio", "value_loss_coef", "entropy_coef"):
+            algo.pop(key)
     _integer("generation.max_new_tokens", generation["max_new_tokens"])
     _number("generation.temperature", generation["temperature"])
     _number("generation.top_p", generation["top_p"])

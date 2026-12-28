@@ -40,8 +40,8 @@ Hydra CLI / YAML config
    ▼        ▼                                        ▼
 ┌──────────────┐  ┌──────────────────────┐  ┌────────────────────┐
 │ datasets/    │  │ algorithms/          │  │ engine/inference/  │
-│ BaseDataset  │  │ _BaseTrainer(Trainer)│  │ vLLMEngine         │
-│ RLDataCollator│ │ GRPOTrainer          │  │ GenerationBackend  │
+│ BaseDataset  │  │ _BaseTrainer         │  │ vLLMEngine         │
+│ RLDataCollator│ │ GRPOTrainer/PPOTrainer│  │ GenerationBackend  │
 │ build_dataset│  │ core_algo.py (losses)│  │ (ABC)              │
 └──────────────┘  └──────────────────────┘  └────────────────────┘
                          │                          ▲
@@ -55,7 +55,7 @@ Hydra CLI / YAML config
 └─────────────────────────────────────────────────────┘
 ```
 
-KiRL owns the GRPO loop through `RLController.fit`. The GRPO entry point accepts
+KiRL runs PPO and GRPO through `RLController.fit`. Both entry points accept
 Transformers `TrainingArguments` and experiment callbacks. Supervised fine-tuning
 continues to subclass Transformers `Trainer`.
 
@@ -125,8 +125,9 @@ Standard sample keys produced by all loaders:
 ## Layer 3: Algorithm (`kirl/algorithms/`)
 
 ```
-base.py        _TrainingSupport and supervised _BaseTrainer
-grpo.py        GRPOAlgorithm and GRPOTrainer(_TrainingSupport, TrainingRuntime)
+base.py        _BaseTrainer for RL and _SupervisedTrainer for SFT
+grpo.py        GRPOAlgorithm and GRPOTrainer(_BaseTrainer)
+ppo.py         PPOAlgorithm and PPOTrainer(_BaseTrainer)
 core_algo.py   compute_grpo_policy_loss, compute_ppo_policy_loss, compute_dpo_loss
 reward.py      compatibility import for math_accuracy_reward
 ```
@@ -212,6 +213,31 @@ See [reward contracts](docs/rewards.md).
 reduction  =  "token_mean" | "sequence_mean"   (from loss_normalization)
 loss       =  clip_surrogate + beta * mean(KL per sequence)
 ```
+
+### `PPOTrainer`
+
+`PPOTrainer` and `GRPOTrainer` own separate experience collection and loss
+methods. Both inherit only `_BaseTrainer`, which supplies the native
+`TrainingRuntime` and shared support methods. The pipelines share resource
+setup, resume checks and cleanup in `pipeline/online.py`.
+
+PPO uses a causal LM with a zero-initialized scalar value head. The last prompt
+position predicts the first action and its baseline. Rollout log probabilities
+are the fixed denominator of the probability ratio. A no-grad pass captures
+the old values before any microbatch update. The final valid action receives
+the sequence score. With positive beta each action also receives
+`-beta * (old_log_prob - reference_log_prob)`.
+
+GAE runs backwards over valid actions. Both EOS and length caps terminate the
+trajectory with zero bootstrap. Critic targets use the raw advantage plus the
+old value. Advantage normalization applies only to the policy loss. Global
+statistics cover all valid actions in the current accumulation window across
+training ranks. Batch mode uses each local microbatch independently.
+
+The actor and value head share one optimizer and one update per round.
+The objective combines the clipped policy loss, weighted clipped value loss
+and a subtracted entropy bonus. Only the actor is published to inference.
+Full Accelerate checkpoints retain the value head for resume.
 
 ### `core_algo.py`
 

@@ -1,6 +1,9 @@
 # PPO Algorithm Configuration
 
 name: ppo
+group_size: 1
+beta: 0.0  # Optional sampled KL penalty in token rewards
+value_clip_ratio: 0.2
 
 # PPO-specific hyperparameters
 clip_ratio: 0.2  # PPO clipping parameter

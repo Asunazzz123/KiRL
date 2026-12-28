@@ -1,1 +1,349 @@
-"""PPO algorithm implementation."""
+"""Synchronous PPO for causal language models with a shared actor/critic backbone."""
+
+from contextlib import closing
+from dataclasses import dataclass
+from typing import ClassVar
+
+import torch
+from torch import nn
+
+from ..datasets import RLDataCollator
+from ..engine.inference.base import GenerationConfig
+from ..reward import RewardController
+from ..rollout.runtime import RolloutRuntime
+from ..runtime import RLController
+from .base import ReferencePolicyCallback, RolloutData, _BaseTrainer
+from .core_algo import _reduce_ppo_tokens, compute_ppo_policy_loss, compute_ppo_value_loss
+
+
+@dataclass(frozen=True)
+class PPOExperience:
+    prompts: list[str]
+    rollout: RolloutData
+    completion_ids: torch.Tensor
+    advantages: torch.Tensor
+    returns: torch.Tensor
+    round_id: int | None
+    policy_version: int
+
+
+class PPOAlgorithm:
+    """All sequence boundaries, including length caps, are terminal in this runtime."""
+
+    defaults: ClassVar[dict] = {
+        "group_size": 1,
+        "beta": 0.0,
+        "gamma": 0.99,
+        "gae_lambda": 0.95,
+        "clip_ratio": 0.2,
+        "value_clip_ratio": 0.2,
+        "value_loss_coef": 0.5,
+        "entropy_coef": 0.01,
+        "loss_normalization": "token",
+        "advantage_normalization": "global",
+    }
+
+    def __init__(self, config=None):
+        self.config = {**self.defaults, **(config or {})}
+        self.reduction = self.config["loss_normalization"] + "_mean"
+
+    @torch.no_grad()
+    def compute_gae(self, token_rewards, values, response_mask):
+        """V[t] predicts return before action t. Padding resets both recurrences."""
+        if token_rewards.ndim != 2 or token_rewards.shape != values.shape or values.shape != response_mask.shape:
+            raise ValueError("Token rewards, values and mask must share shape [B, T]")
+        gamma = self.config["gamma"]
+        decay = gamma * self.config["gae_lambda"]
+        mask = response_mask.bool()
+        values = values.float().masked_fill(~mask, 0)
+        advantages = torch.zeros_like(values)
+        next_value = carry = values.new_zeros(values.shape[0])
+        for t in reversed(range(values.shape[1])):
+            delta = token_rewards[:, t].float() + gamma * next_value - values[:, t]
+            carry = torch.where(mask[:, t], delta + decay * carry, 0.0)
+            advantages[:, t] = carry
+            next_value = values[:, t]
+        return advantages, advantages + values
+
+    @torch.no_grad()
+    def targets(self, rollout, ref_log_probs=None):
+        mask = rollout.response_mask.bool()
+        # The generation adapter supplies nonempty right-padded completions.
+        rewards = torch.zeros_like(rollout.old_log_probs, dtype=torch.float32)
+        rewards.scatter_(1, mask.sum(1, keepdim=True) - 1, rollout.rewards.float()[:, None])
+        if self.config["beta"]:
+            if ref_log_probs is None:
+                raise ValueError("Reference log probabilities required for KL shaping")
+            rewards -= self.config["beta"] * (rollout.old_log_probs - ref_log_probs)
+        return self.compute_gae(rewards, rollout.values, mask)
+
+    def compute_loss(self, log_probs, values, experience, entropy=None):
+        cfg = self.config
+        rollout = experience.rollout
+        device = log_probs.device
+        mask = rollout.response_mask.to(device)
+        policy, metrics = compute_ppo_policy_loss(
+            log_probs,
+            rollout.old_log_probs.to(device),
+            experience.advantages.to(device),
+            mask,
+            clip_eps=cfg["clip_ratio"],
+            reduction=self.reduction,
+        )
+        value, value_metrics = compute_ppo_value_loss(
+            values,
+            rollout.values.to(device),
+            experience.returns.to(device),
+            mask,
+            clip_eps=cfg["value_clip_ratio"],
+            reduction=self.reduction,
+        )
+        metrics.update(value_metrics)
+        loss = policy + cfg["value_loss_coef"] * value
+        if cfg["entropy_coef"]:
+            if entropy is None or entropy.shape != mask.shape:
+                raise ValueError("Expected entropy per response token")
+            bonus = _reduce_ppo_tokens(entropy, mask.bool(), self.reduction)
+            loss = loss - cfg["entropy_coef"] * bonus
+            metrics["policy/entropy"] = bonus.detach()
+        metrics["ppo/loss"] = loss.detach()
+        return loss, metrics
+
+
+class _ActorCritic(nn.Module):
+    """Wrap both heads before distributed preparation and optimizer creation."""
+
+    def __init__(self, actor):
+        super().__init__()
+        self.actor = actor
+        self.config = actor.config
+        self._no_split_modules = getattr(actor, "_no_split_modules", None)
+        hidden = self.config.get_text_config().hidden_size
+        self.value_head = nn.Linear(hidden, 1, device=actor.device, dtype=actor.dtype)
+        nn.init.zeros_(self.value_head.weight)
+        nn.init.zeros_(self.value_head.bias)
+
+    def gradient_checkpointing_enable(self, **kwargs):
+        self.actor.gradient_checkpointing_enable(**kwargs)
+
+    def forward(self, input_ids, attention_mask, prompt_width):
+        output = self.actor(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            output_hidden_states=True,
+            use_cache=False,
+            return_dict=True,
+        )
+        # The last prompt position predicts both the first action and its baseline.
+        positions = slice(prompt_width - 1, -1)
+        hidden = output.hidden_states[-1][:, positions]
+        return output.logits[:, positions], self.value_head(hidden).squeeze(-1).float()
+
+
+class PPOTrainer(_BaseTrainer):
+    """Collect once, freeze GAE targets, then perform one joint optimizer update."""
+
+    _name = "PPO"
+    _ALGO_DEFAULTS = PPOAlgorithm.defaults
+    _GENERATION_DEFAULTS: ClassVar[dict] = {"temperature": 1.0, "top_p": 1.0, "max_new_tokens": 256, "do_sample": True}
+
+    def __init__(
+        self,
+        model,
+        reward_fn=None,
+        train_dataset=None,
+        eval_dataset=None,
+        *,
+        args=None,
+        generation_backend=None,
+        algo_config=None,
+        generation_config=None,
+        processing_class=None,
+        model_init_kwargs=None,
+        tokenizer_init_kwargs=None,
+        data_collator=None,
+        **kwargs,
+    ):
+        self._validate_config(args, algo_config, generation_config)
+        if generation_backend is None:
+            raise ValueError("PPOTrainer requires a generation_backend")
+        self._validate_dataset(train_dataset)
+        self._validate_dataset(eval_dataset)
+        self.algorithm = PPOAlgorithm(algo_config)
+        self.algo_config = self.algorithm.config
+        self.reward_controller = RewardController.wrap(reward_fn)
+        self.generation_config = {**self._GENERATION_DEFAULTS, **(generation_config or {})}
+        self._generation_config = GenerationConfig(
+            **self.generation_config, num_return_sequences=self.algo_config["group_size"], return_logprobs=True
+        )
+        self._generation_backend = generation_backend
+        tokenizer = self._resolve_tokenizer(
+            model,
+            processing_class=processing_class,
+            tokenizer_init_kwargs=tokenizer_init_kwargs,
+            padding_side="left",
+            require_padding=True,
+        )
+        actor = self._resolve_model(model, model_init_kwargs=model_init_kwargs)
+        super().__init__(
+            model=actor,
+            args=args,
+            train_dataset=train_dataset,
+            eval_dataset=eval_dataset,
+            processing_class=tokenizer,
+            data_collator=data_collator or RLDataCollator(),
+            **kwargs,
+        )
+        if self.algo_config["beta"] > 0:
+            self._create_reference_policy()
+            self.add_callback(ReferencePolicyCallback(self))
+        self.model = self.model_wrapped = _ActorCritic(actor)
+        self.rollout = RolloutRuntime(generation_backend, self._generation_config, tokenizer)
+        self.controller = RLController[PPOExperience]()
+        self.publish_initial = True
+
+    @classmethod
+    def _validate_config(cls, args=None, algo_config=None, generation_config=None):
+        super()._validate_config(args)
+        cls._require_mapping("algo_config", algo_config)
+        cls._require_mapping("generation_config", generation_config)
+        algo = {**cls._ALGO_DEFAULTS, **(algo_config or {})}
+        if algo.get("name", "ppo") != "ppo":
+            raise ValueError("algo_config.name must be 'ppo'")
+        cls._validate_generation_config({**cls._GENERATION_DEFAULTS, **(generation_config or {})})
+        cls._require_int("group_size", algo["group_size"], 1)
+        if cls._require_number("beta", algo["beta"]) < 0:
+            raise ValueError("beta must be non-negative")
+        if algo["loss_normalization"] not in ("token", "sequence"):
+            raise ValueError("loss_normalization must be token or sequence")
+        for key in ("gamma", "gae_lambda"):
+            if not 0 <= cls._require_number(key, algo[key]) <= 1:
+                raise ValueError(f"{key} must be in [0, 1]")
+        if not 0 <= cls._require_number("clip_ratio", algo["clip_ratio"]) < 1:
+            raise ValueError("clip_ratio must be in [0, 1)")
+        for key in ("value_clip_ratio", "value_loss_coef", "entropy_coef"):
+            if cls._require_number(key, algo[key]) < 0:
+                raise ValueError(f"{key} must be non-negative")
+        if algo["advantage_normalization"] not in ("none", "batch", "global"):
+            raise ValueError("PPO advantage_normalization must be none, batch or global")
+
+    def _iter_policy_params(self):
+        # Never send critic weights or the wrapper prefix to the rollout engine.
+        with closing(super()._iter_policy_params()) as params:
+            for name, param in params:
+                if name.startswith("actor."):
+                    yield name.removeprefix("actor."), param
+
+    def _save(self, output_dir, *, state_dict):
+        actor = self.accelerator.unwrap_model(self.model_wrapped).actor
+        weights = {k.removeprefix("actor."): v for k, v in state_dict.items() if k.startswith("actor.")}
+        actor.save_pretrained(output_dir, state_dict=weights)
+        self.processing_class.save_pretrained(output_dir)
+
+    def _inputs(self, prompts, ids, rollout):
+        device = self.accelerator.device
+        enc = self.processing_class(prompts, return_tensors="pt", padding=True, truncation=False)
+        count = self.algo_config["group_size"]
+        prompt = enc["input_ids"].to(device).repeat_interleave(count, dim=0)
+        prompt_mask = enc["attention_mask"].to(device).repeat_interleave(count, dim=0)
+        actions = ids.to(device)
+        tokens = torch.cat([prompt, actions], dim=1)
+        mask = torch.cat([prompt_mask, rollout.response_mask.to(device).long()], dim=1)
+        return actions, tokens, mask, prompt.shape[1]
+
+    def _collect_rollouts(self, batches):
+        window = self.rollout.window(batches)
+        pending = []
+        offset = 0
+        with self.reward_controller.session() as submit:
+            for prompts, solutions in batches:
+                with self._probe.stage("ppo.rollout"):
+                    generated, samples = self.rollout.generate_batch(prompts, solutions, window=window, offset=offset)
+                with self._probe.stage("ppo.reward_submit" if self.reward_controller.asynchronous else "ppo.reward"):
+                    pending.append((prompts, generated, submit(samples)))
+                offset += len(prompts)
+        for prompts, generated, future in pending:
+            result = future.result()
+            for name, value, count in result.metrics():
+                self.store_metrics({name: value}, weight=count)
+            rollout = RolloutData(
+                rewards=torch.tensor(result.scores, dtype=torch.float32),
+                log_probs=generated.old_log_probs,
+                old_log_probs=generated.old_log_probs,
+                response_mask=generated.response_mask,
+                reward_output=result,
+            )
+            yield prompts, rollout, generated.completion_ids
+
+    @torch.no_grad()
+    def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
+        batches = [(inputs["prompt"], inputs["solution"])]
+        batch = next(self._collect_experience(batches, self.controller.state, evaluation=True))
+        return self.compute_loss(model, {"experience": batch}).detach(), None, None
+
+    @torch.no_grad()
+    def _collect_experience(self, batches, state, *, evaluation=False):
+        experiences = []
+        for prompts, rollout, ids in self._collect_rollouts(batches):
+            actions, tokens, mask, width = self._inputs(prompts, ids, rollout)
+            with self.accelerator.autocast(), self._probe.stage("ppo.old_values"):
+                rollout.values = self.model_wrapped(tokens, mask, width)[1].cpu()
+            ref = None
+            if self.algo_config["beta"]:
+                with self._probe.stage("ppo.reference_forward"), self.accelerator.autocast():
+                    logits = self.reference_model(input_ids=tokens, attention_mask=mask, use_cache=False).logits
+                    ref = (
+                        logits[:, width - 1 : -1]
+                        .float()
+                        .log_softmax(-1)
+                        .gather(-1, actions[..., None])
+                        .squeeze(-1)
+                        .cpu()
+                    )
+                    del logits
+            advantages, returns = self.algorithm.targets(rollout, ref)
+            experiences.append(
+                PPOExperience(
+                    prompts,
+                    rollout,
+                    ids,
+                    advantages,
+                    returns,
+                    None if evaluation else state.round_id,
+                    state.policy_version,
+                )
+            )
+        mode = self.algo_config["advantage_normalization"]
+        if mode == "global":
+            self._normalize(experiences, distributed=True)
+        elif mode == "batch":
+            for batch in experiences:
+                self._normalize([batch], distributed=False)
+        yield from experiences
+
+    def _normalize(self, batches, *, distributed):
+        valid = torch.cat([b.advantages[b.rollout.response_mask.bool()] for b in batches]).double()
+        stats = torch.stack([valid.new_tensor(valid.numel()), valid.sum(), valid.square().sum()])
+        if distributed and self.accelerator.num_processes > 1:
+            stats = self.accelerator.reduce(stats.to(self.accelerator.device), reduction="sum").cpu()
+        count, total, squares = stats
+        if count <= 1:
+            return
+        mean = total / count
+        std = (squares / count - mean.square()).clamp_min(0).sqrt()
+        for batch in batches:
+            batch.advantages.sub_(mean).div_(std + 1e-8).masked_fill_(~batch.rollout.response_mask.bool(), 0)
+
+    def compute_loss(self, model, inputs, **kwargs):
+        batch = inputs["experience"]
+        actions, tokens, mask, width = self._inputs(batch.prompts, batch.completion_ids, batch.rollout)
+        with self._probe.stage("ppo.policy_forward"):
+            logits, values = model(tokens, mask, width)
+            log_dist = logits.float().log_softmax(-1)
+            log_probs = log_dist.gather(-1, actions[..., None]).squeeze(-1)
+            entropy = -(log_dist.exp() * log_dist).sum(-1) if self.algo_config["entropy_coef"] else None
+        loss, metrics = self.algorithm.compute_loss(log_probs, values, batch, entropy)
+        metrics["reward/mean"] = batch.rollout.rewards.mean()
+        metrics["reward/std"] = batch.rollout.rewards.std(unbiased=False)
+        self.store_metrics(metrics)
+        return loss

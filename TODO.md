@@ -247,16 +247,16 @@ Start with one backend module. Separate FSDP1/FSDP2 implementations later only i
 
 **File**: `kirl/algorithms/ppo.py`
 
-- [ ] Implement GAE (Generalized Advantage Estimation)
+- [x] Implement GAE (Generalized Advantage Estimation)
   - Reference: `verl/verl/trainer/ppo/core_algos.py`
   - Compute advantages using value function and rewards
 
 - [x] Implement clipped PPO policy and value loss kernels.
-- [ ] Integrate entropy regularization into PPO training.
+- [x] Integrate entropy regularization into PPO training.
 
 **Testing**:
-- [ ] Verify advantage computation with synthetic returns
-- [ ] Loss clipping behavior (ratio should stay within [1-ε, 1+ε])
+- [x] Verify advantage computation with synthetic returns
+- [x] Verify clipped policy surrogate and clipped value loss on synthetic targets.
 
 ### 2.4 DPO Implementation (Priority: LOW)
 
@@ -631,9 +631,9 @@ Local CPU tests and fake engine calls do not establish GPU correctness, real vLL
 - [ ] Accept additional backend/precision combinations separately before exposing them as supported
 
 ### Milestone 3: Algorithm Flexibility (Week 5-6)
-- [ ] PPO implementation
+- [x] PPO implementation
 - [ ] Algorithm registry fully functional
-- [ ] Easy switching via config (`algo: grpo` → `algo: ppo`)
+- [x] Easy switching via config (`algo: grpo` → `algo: ppo`)
 - [ ] **Validation**: Both GRPO and PPO converge on GSM8K
 
 ### Milestone 4: Dataset Flexibility (Week 7-8)
