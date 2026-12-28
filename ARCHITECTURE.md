@@ -162,7 +162,7 @@ GRPOTrainer.train → TrainingRuntime.train
   RLController.fit
     start → initial policy publication in train_grpo, prepare frozen reference
     RLController.run_round
-      collect → RolloutRuntime.generate → RewardManager → GRPOAlgorithm.advantages
+      collect → RolloutRuntime.generate → RewardController → GRPOAlgorithm.advantages
       microbatch → policy/reference forward → GRPOAlgorithm.compute_loss
                  → Accelerator.backward(loss / actual_window_size)
       optimizer_step → clip, step, advance scheduler on success, zero gradients
@@ -194,10 +194,16 @@ path. Model-only exports remain loadable through Transformers. An interrupted
 publication blocks the next collection until recovery from a completed checkpoint.
 
 `_run_rollout` returns padded model inputs alongside one unpadded `RewardInput`
-per completion. The collection window submits batches to `RewardManager` and
+per completion. The collection window submits batches to `RewardController` and
 joins them in order before any gradient update. Raw components stay on the CPU
 in `rollout.reward_output`. Only `GRPOAlgorithm.advantages` normalizes the
-aggregated scores within each group. See [reward contracts](docs/rewards.md).
+aggregated scores within each group.
+
+`RewardController.score` and `session` delegate to a single manager. The function
+path uses `RewardManager`, including the existing HTTP scorer. The managed model
+path reserves `RewardModelManager` and `kirl.engine.reward.RewardModelBackend`
+for future execution. These placeholders raise `NotImplementedError`.
+See [reward contracts](docs/rewards.md).
 
 **`GRPOAlgorithm.compute_loss`** delegates clipped surrogate to `compute_grpo_policy_loss` in
 `core_algo.py` and adds the KL term when `beta > 0`:

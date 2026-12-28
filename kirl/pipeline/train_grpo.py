@@ -22,7 +22,7 @@ from ..datasets.factory import build_dataset
 from ..distributed.training_backend import training_backend
 from ..engine.checkpoint import export_hf_model, run_on_main
 from ..profiler import create_probe
-from ..reward import RewardManager
+from ..reward import RewardController
 from ..runtime import RLState
 from .models import load_tokenizer
 from .profiling import pipeline_adapters
@@ -134,13 +134,7 @@ def train_grpo(
     GRPOTrainer._validate_config(None, config.algo_config, config.generation_config)
     GRPOTrainer._validate_dataset(train_dataset)
     GRPOTrainer._validate_dataset(eval_dataset)
-    reward = config.resolved["reward"]
-    if reward_fn is None:
-        reward_fn = RewardManager.from_config(reward)
-    elif reward["functions"]:
-        raise ValueError("Choose either reward_fn or reward.functions")
-    else:
-        reward_fn = RewardManager.from_functions(reward_fn, aggregation=reward["aggregation"], workers=reward["workers"])
+    controller = RewardController.from_config(config.resolved["reward"], reward_fn=reward_fn)
     if train_dataset is None or len(train_dataset) == 0 or tokenizer is None:
         raise ValueError("Provide a tokenizer and a nonempty training dataset")
     if generation_backend is not None and any(
@@ -166,11 +160,7 @@ def train_grpo(
 
     # Stage 4: reject incompatible resume inputs before launching workers.
     contract = _resume_contract(config, model)
-    contract["reward"] = {
-        "aggregation": reward_fn.aggregation,
-        "terms": [{"name": t.name, "mode": t.mode, "weight": t.weight, "kwargs": t.kwargs}
-                  for t in reward_fn.terms],
-    }
+    contract["reward"] = controller.checkpoint_contract()
     resume = config.resolved.get("resume_from_checkpoint")
     _validate_resume(resume, contract)
     args = TrainingArguments(**config.training_args)
@@ -188,7 +178,7 @@ def train_grpo(
             owned.append(generation_backend)
         trainer = trainer_factory(
             model=model, args=args, processing_class=tokenizer, train_dataset=train_dataset,
-            eval_dataset=eval_dataset, reward_fn=reward_fn, generation_backend=generation_backend,
+            eval_dataset=eval_dataset, reward_fn=controller, generation_backend=generation_backend,
             algo_config=dict(config.algo_config), generation_config=dict(config.generation_config),
             probe=probe, optimizer_cls_and_kwargs=config.optimizer_cls_and_kwargs,
             training_backend=training_backend(config.resolved["engine"]),

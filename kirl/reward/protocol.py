@@ -1,6 +1,8 @@
 """CPU-side reward data. IDs are local to one scoring batch."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import Future
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -40,3 +42,6 @@ class RewardOutput:
             yield f"reward/{name}/coverage", len(valid) / len(scores), len(scores)
             if valid:
                 yield f"reward/{name}/mean", sum(valid) / len(valid), len(valid)
+
+
+RewardSession = AbstractContextManager[Callable[[Sequence[RewardInput]], Future[RewardOutput]]]

@@ -2,7 +2,10 @@
 
 ## 配置
 
-GRPO 每个训练进程持有一个 `RewardManager`。没有配置 `functions` 时，使用
+GRPO 每个训练进程通过 `RewardController` 统一调用评分。直接调用
+`controller.score(samples)` 获取 `RewardOutput`，或通过 `controller.session()`
+在一个采样窗口中提交多批任务。函数模式委托给 `RewardManager`。
+没有配置 `functions` 时，使用
 `reward.type` 选择单个函数，默认是 `gsm8k_reward`。以下配置显式组合三个分数。
 
 ```yaml
@@ -36,7 +39,7 @@ reward:
 
 ## 接口
 
-`train_grpo` 接受旧版 `reward_fn` 函数、函数列表或直接构造的 `RewardManager`。
+`train_grpo` 接受旧版 `reward_fn` 函数、函数列表、`RewardManager` 或 `RewardController`。
 传入这些对象时不要同时指定非空的 `reward.functions`。传入管理器时沿用其自身聚合和并发参数。
 省略 `reward_fn` 时由配置构造管理器。使用自定义注册名时，在每个进程解析配置前注册。
 
@@ -47,15 +50,15 @@ reward:
 | group | 同一 group_id 下的 `RewardInput` 列表 | 组内每个样本的分数，顺序与入参一致 |
 
 ```python
-from kirl.reward import RewardInput, RewardManager, register_reward
+from kirl.reward import RewardController, RewardInput, register_reward
 
 def unique_answer(group):
     answers = [item.completion.strip() for item in group]
     return [float(answers.count(answer) == 1) for answer in answers]
 
 register_reward("unique_answer", unique_answer, mode="group")
-manager = RewardManager.from_config({"type": "unique_answer"})
-result = manager.score([
+controller = RewardController.from_config({"type": "unique_answer"})
+result = controller.score([
     RewardInput("Q", "A", "A", group_id=0, sample_id=0),
     RewardInput("Q", "B", "A", group_id=0, sample_id=1),
 ])
@@ -92,3 +95,14 @@ reward:
 
 Pipeline 恢复训练时检查评分项名称、模式、权重、参数和聚合方式。
 旧的 schema 2 检查点若缺失奖励信息会告警。自定义函数的代码版本和模型服务版本由实验方保持一致。
+
+## 奖励模型接口预留
+
+`reward.type: model` 或非空值的 `reward.model`（包括空字典）选择托管模型路径。
+目前这一路径在配置解析时抛出 `NotImplementedError`。模型配置不能与
+`reward.functions` 或外部传入的 `reward_fn` 混用。
+
+- `RewardModelManager` 预留副本准备、评分调度、休眠、唤醒和清理。
+- `kirl.engine.reward.RewardModelBackend` 预留单个模型副本的执行接口。
+  HF 判别模型、vLLM 生成式评审和远程副本均继承相同的占位方法。
+- 已有的 `external_model` 仍按函数方式请求外部 HTTP 服务，KiRL 不接管其生命周期。

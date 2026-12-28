@@ -12,7 +12,7 @@ from ..distributed.fsdp_config import FSDPConfig
 from ..distributed.training_backend import TrainingBackend
 from ..engine.inference.base import GenerationBackend, GenerationConfig
 from ..profiler.probe import NullProbe, Probe
-from ..reward import RewardFunc, RewardInput, RewardManager
+from ..reward import RewardController, RewardFunc, RewardInput, RewardManager, RewardModelManager
 from ..rollout.runtime import RolloutRuntime, RolloutWindow
 from ..runtime import RLController
 from ..runtime.training import TrainingRuntime
@@ -134,7 +134,7 @@ class GRPOTrainer(_TrainingSupport, TrainingRuntime):
     def __init__(
         self,
         model: str | PreTrainedModel,
-        reward_fn: RewardManager | RewardFunc | list[RewardFunc] | None = None,
+        reward_fn: RewardController | RewardManager | RewardModelManager | RewardFunc | list[RewardFunc] | None = None,
         train_dataset: BaseDataset | None = None,
         eval_dataset: BaseDataset | None = None,
         *,
@@ -169,7 +169,7 @@ class GRPOTrainer(_TrainingSupport, TrainingRuntime):
             padding_side="left",
             require_padding=True,
         )
-        self.reward_manager = RewardManager.from_functions(reward_fn)
+        self.reward_controller = RewardController.wrap(reward_fn)
         self._validate_dataset(train_dataset)
         if data_collator is None:
             data_collator = RLDataCollator()
@@ -282,11 +282,11 @@ class GRPOTrainer(_TrainingSupport, TrainingRuntime):
         window = self.rollout.window(batches)
         offset = 0
         pending = []
-        with self.reward_manager.session() as submit:
+        with self.reward_controller.session() as submit:
             for prompts, solutions in batches:
                 with self._probe.stage("grpo.rollout"):
                     generated, samples = self._run_rollout(prompts, solutions, window=window, offset=offset)
-                    with self._probe.stage("grpo.reward_submit" if self.reward_manager.workers else "grpo.reward"):
+                    with self._probe.stage("grpo.reward_submit" if self.reward_controller.asynchronous else "grpo.reward"):
                         scores = submit(samples)
                 pending.append((prompts, generated, scores))
                 offset += len(prompts)

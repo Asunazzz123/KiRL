@@ -37,7 +37,9 @@ KiRL/
 │   │   ├── sft.py              # SFTTrainer
 │   │   └── reward.py           # Compatibility import for math_accuracy_reward
 │   ├── reward/                  # Scoring and aggregation
-│   │   ├── manager.py           # RewardManager and per-window scoring
+│   │   ├── controller.py        # Unified scoring interface
+│   │   ├── manager.py           # Function scoring and aggregation
+│   │   ├── model_manager.py     # Reserved model lifecycle interface
 │   │   ├── protocol.py          # RewardInput, RewardTerm, RewardOutput
 │   │   ├── registry.py          # Built-in and custom scorers
 │   │   ├── model/               # HTTP model adapter

@@ -55,6 +55,8 @@ class RewardManager:
 
     @classmethod
     def from_config(cls, config):
+        if config.get("model") is not None or config.get("type") == "model":
+            raise NotImplementedError("Managed models are reserved for RewardController")
         entries = config.get("functions") or [{"name": config["type"]}]
         return cls(
             [resolve_reward(**entry) for entry in entries],

@@ -90,6 +90,7 @@ class RewardFunctionSchema:
 @dataclass
 class RewardSchema:
     type: str = "gsm8k_reward"
+    model: dict[str, Any] | None = None  # Reserved for managed reward models.
     format_weight: float = 0.1  # Legacy interpolation value. No implicit shaping.
     aggregation: str = "mean"
     functions: list[RewardFunctionSchema] = field(default_factory=list)

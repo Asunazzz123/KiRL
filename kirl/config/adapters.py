@@ -12,7 +12,7 @@ from omegaconf import DictConfig, OmegaConf
 from kirl.engine.inference.base import GenerationConfig
 from kirl.engine.inference.vllm_config import VLLMBackendConfig
 from kirl.profiler.settings import ProfilerSettings
-from kirl.reward import RewardManager
+from kirl.reward import RewardController
 
 from .schema import TrainSchema
 
@@ -192,8 +192,8 @@ def resolve_train_config(
     _choice("reward.aggregation", reward["aggregation"], ("mean", "weighted_sum"))
     if reward["workers"] < 0:
         raise ValueError("reward.workers must be nonnegative")
-    if reward["functions"] or not external_inputs:
-        RewardManager.from_config(reward)
+    if reward["model"] is not None or reward["type"] == "model" or reward["functions"] or not external_inputs:
+        RewardController.from_config(reward)
     ipc_options = dict(values["ipc"])
     slots = ipc_options.pop("slots_per_worker")
     if slots is not None:
