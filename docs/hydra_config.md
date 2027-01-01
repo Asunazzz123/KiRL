@@ -44,7 +44,9 @@ uv run --no-sync python -m examples.train_grpo_gsm8k \
 | dataset.max_samples / shuffle / seed | null / true / 42 | 样本上限、打乱开关、数据随机种子。MATH 另有 difficulty_filter（1–5）和 subject_filter |
 | generation.max_new_tokens / temperature / top_p / top_k | 256 / 1.0 / 0.9 / -1 | 每条回答的新 token 上限、温度与采样截断。top_p 在 (0, 1] 内，top_k 为 -1 或正整数 |
 | generation.do_sample / stop / stop_token_ids / ignore_eos | true / [] / [] / false | 是否采样、停止字符串、停止 token、是否忽略 EOS |
-| reward.type / reward.format_weight | gsm8k_reward / 0.1 | 奖励类型与格式分权重。切换 dataset 后要单独选择匹配的 reward.type |
+| reward.functions / reward.aggregation | [] / mean | 非空列表优先于 type，支持 mean 和 weighted_sum，见[评分配置](rewards.md) |
+| reward.workers | 0 | 每个训练进程的评分线程数，0 表示主线程同步评分 |
+| reward.type / reward.format_weight | gsm8k_reward / 0.1 | 单项奖励选择与可供插值的格式权重。只有显式配置 format_reward 才会加入格式分 |
 
 [训练与采样默认值](../configs/train.yaml) · [GRPO 默认值](../configs/algo/grpo.yaml) · [GSM8K 配置](../configs/dataset/gsm8k.yaml) · [MATH 配置](../configs/dataset/math.yaml)
 
