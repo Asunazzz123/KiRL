@@ -213,7 +213,7 @@ uv run python -m examples.train_grpo_gsm8k algo=ppo algo.recompute_old_log_probs
 
 For the task recipe, use `stages.grpo.config.algo.recompute_old_log_probs=true`. The Qwen3.5
 GRPO and PPO scripts accept `--recompute-old-log-probs`. Keep the same setting when resuming.
-See [scoring semantics](docs/hydra_config.md#旧策略概率来源).
+See [scoring semantics](docs/hydra_config.md#旧策略概率来源) and [A800 measurements](docs/a800-old-log-probs.md).
 
 ### PPO
 

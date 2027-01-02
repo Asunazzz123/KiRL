@@ -26,6 +26,33 @@ done
 
 `kirl.sh` 只在上面新建的实验副本使用。它在该副本关闭 vLLM 的前缀缓存，以免跨权重版本复用缓存。入口在 DataLoader 上显式关闭随机打乱，逐步断言各卡实际题号。原训练配置序列化后的 dataset.shuffle 字段不控制这个自定义 DataLoader。实际每卡 2 题、每题 4 答。数据脚本只取文件前 80 题，输出应为 `95867fffcc5474fc172ca6eb9eed3be790be42cc1b7e077af741fe62815481d4`。
 
+## 复跑 KiRL 旧概率开关
+
+[开关实验](../../docs/a800-old-log-probs.md) 沿用上面的模型、环境和题序。若只跑这组对照，在准备好 `train.jsonl` 后跳过上面的训练循环。回到仓库根目录，保留指向实验副本的 `bench` 变量，再执行下面的命令。四组训练按 GRPO 开、关及 PPO 关、开的顺序串行运行，使用独立的初始权重和优化器状态。
+
+```bash
+cp benchmark/a800_gsm8k/oldprob.sh "$bench/"
+bash "$bench/oldprob.sh"
+py=/root/autodl-tmp/KiRL/.venv-gpu/bin/python
+"$py" benchmark/a800_gsm8k/compare_old_probs.py --raw "$bench" --out "$bench/tables"
+```
+
+单独跑开启组时，给 `bash kirl.sh "$algo" "$out"` 追加 `--recompute-old-log-probs`。四组的审计日志都保存了有效动作 token 与对应的旧 log π。首步逐条比较相同前缀，遇到不同 token 就停止该条比较。更新后各组权重可能不同，不再计算跨组概率差。
+
+以下可选步骤需要 Nsight Systems。只采集开启组，用新进程再跑 3 步，在第 3 步标记 Actor 的两次实际调用。报告中 `stage/actor/no_grad` 位于 GRPO 的旧概率阶段或 PPO 的估值阶段，`stage/actor/grad` 位于训练前向。两个区间分别嵌套在上层计时中。
+
+```bash
+mkdir "$bench/traces"
+cp benchmark/a800_gsm8k/nsight/{prepare_kirl.py,verify_steps.py,verify_trace.py,capture.sh,queue.sh,export.sh} "$bench/traces/"
+(
+  cd "$bench/traces"
+  "$py" prepare_kirl.py
+  RECOMPUTE_OLD_LOG_PROBS=1 bash queue.sh kirl_grpo kirl_ppo
+  bash export.sh kirl_grpo kirl_ppo
+)
+"$py" benchmark/a800_gsm8k/nsight/preview.py "$bench/traces" "$bench/nsight.html"
+```
+
 ## 其他框架与环境
 
 本机实验根目录为 `/root/autodl-tmp/rlbench`，训练副本和虚拟环境放在 kirl、verl、slime 各自目录里。Megatron 单测的启动脚本位于 `/root/rlbench-mega`，它读取同一份 train.jsonl 和 scoring.py。在同一台机器复跑时，复用已部署的环境和源码，另建一个空的输出目录。安装补丁只对干净源码应用一次。
