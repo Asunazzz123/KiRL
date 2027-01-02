@@ -1,6 +1,6 @@
 # 双 A800 单步 Nsight Systems 复采
 
-本目录适用于上一轮 [GSM8K 20 步实验](../../../docs/a800-gsm8k.md) 的部署环境。目标是获取每个组合的单步 `.nsys-rep`。三步运行从 Qwen3.5-4B-Base 初始权重开始，第 1、2 步预热，只对第 3 步打开采集。每步全局 4 题 × 4 答，第 3 步对应从 0 开始编号的 8–11 题。slime PPO 单独使用 Megatron。输出不包含训练后权重。
+本目录适用于上一轮 [GSM8K 20 步实验](../README.md) 的部署环境。目标是获取每个组合的单步 `.nsys-rep`。三步运行从 Qwen3.5-4B-Base 初始权重开始，第 1、2 步预热，只对第 3 步打开采集。每步全局 4 题 × 4 答，第 3 步对应从 0 开始编号的 8–11 题。slime PPO 单独使用 Megatron。输出不包含训练后权重。
 
 ## 复采
 
@@ -8,7 +8,8 @@
 
 ```bash
 set -euo pipefail
-py=/root/autodl-tmp/KiRL/.venv-gpu/bin/python
+repo=${KIRL_PROJECT:-/root/autodl-tmp/KiRL}
+py="$repo/.venv-gpu/bin/python"
 sha256sum -c <<<"95867fffcc5474fc172ca6eb9eed3be790be42cc1b7e077af741fe62815481d4  ../train.jsonl"
 "$py" prepare_kirl.py
 "$py" prepare_ray.py
@@ -17,7 +18,7 @@ bash queue.sh "${runs[@]}"
 bash export.sh "${runs[@]}"
 "$py" megatron_switches.py slime_ppo
 "$py" summarize.py .
-"$py" preview.py . nsight.html
+"$py" preview.py . "$repo/docs/other/a800-gsm8k/nsight.html"
 ```
 
 也可在准备好副本后单独执行 `bash capture.sh verl_grpo` 和 `bash export.sh verl_grpo`。每个组合使用空目录，启动前检查 GPU 占用。Megatron 会在主机内存和 GPU 之间装卸两套训练模型，CPU 内存需求与原实验相同。远端的 Nsight Systems 版本为 2025.3.1.0，CUDA 13.0。

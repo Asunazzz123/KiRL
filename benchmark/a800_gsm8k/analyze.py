@@ -331,7 +331,7 @@ def paired(rows):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--raw", type=Path, default=Path("artifacts/a800-gsm8k-20270101/runs"))
-    parser.add_argument("--out", type=Path, default=Path("docs/asset/a800-gsm8k"))
+    parser.add_argument("--out", type=Path, default=Path("docs/other/a800-gsm8k"))
     parser.add_argument("--partial", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)

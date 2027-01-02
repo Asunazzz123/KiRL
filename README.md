@@ -95,6 +95,7 @@ KiRL/
 │   └── train.yaml              # Main training config (defaults list)
 ├── examples/                    # Example training scripts
 ├── tests/                       # Unit tests
+├── docs/                        # Public guides and figures in asset/
 ├── ARCHITECTURE.md              # Detailed architecture documentation
 └── TODO.md                      # Implementation roadmap
 ```
@@ -215,7 +216,8 @@ uv run python -m examples.train_grpo_gsm8k algo=ppo algo.recompute_old_log_probs
 
 For the task recipe, use `stages.grpo.config.algo.recompute_old_log_probs=true`. The Qwen3.5
 GRPO and PPO scripts accept `--recompute-old-log-probs`. Keep the same setting when resuming.
-See [scoring semantics](docs/hydra_config.md#旧策略概率来源) and [A800 measurements](docs/a800-old-log-probs.md).
+See [scoring semantics](docs/hydra_config.md#旧策略概率来源) and the
+[A800 comparison procedure](benchmark/a800_gsm8k/README.md#复跑-kirl-旧概率开关).
 
 ### PPO
 
@@ -240,8 +242,8 @@ For the original shared model, including pre-switch PPO checkpoints, use
 Each round updates both roles once. Full checkpoints include the Critic.
 Rollout publication and model exports contain only the Actor.
 See [PPO training](ARCHITECTURE.md#ppotrainer) for the estimator and boundaries.
-The [two-A800 PPO experiment](docs/qwen35-4b-ppo-a800.md) includes a scheduling
-diagram, per-rank measurements and a [reproducible TP=1 run](examples/train_ppo_qwen35_4b.py).
+See the [two-A800 PPO timeline](docs/asset/a800-ppo/schedule.svg) and
+[TP=1 training example](examples/train_ppo_qwen35_4b.py).
 
 ## Architecture Highlights
 
@@ -285,7 +287,7 @@ ProfilerSettings (Hydra adapter)
 
 `vLLMEngine` runs in two modes: embedded (`from_config` → `LLM(...)`) or server (`start_client` launches `vllm.entrypoints.openai.api_server` as a subprocess and connects an OpenAI-compatible client). `generate()` returns `list[GenerationOutput]` with per-token log probabilities when requested. `update_weight()` loads updated policy weights into the embedded engine.
 
-`VLLMIPCBackend` (in `kirl/engine/inference/vllm_ipc.py`) launches one TP=1 vLLM worker subprocess per trainer rank on the rank's own CUDA device. After each successful optimizer update, `cuda_ipc.py` packs the sharded parameters into bounded chunk buffers, exports them with CUDA IPC handles, and the worker reconstructs the tensors in place — a rank-local, zero-copy weight publication path measured at ~0.39 s mean for a 4B model (see the [experiment report](docs/qwen35-4b-grpo-h20.md)).
+`VLLMIPCBackend` (in `kirl/engine/inference/vllm_ipc.py`) launches one TP=1 vLLM worker subprocess per trainer rank on the rank's own CUDA device. After each successful optimizer update, `cuda_ipc.py` packs the sharded parameters into bounded chunk buffers, exports them with CUDA IPC handles, and the worker reconstructs the tensors in place — a rank-local, zero-copy weight publication path measured at ~0.39 s mean for a 4B model (see the [H20 runtime profile](docs/asset/qwen35-4b-grpo-h20/runtime_profile.png)).
 
 ### Reference Policy
 
@@ -407,7 +409,9 @@ See [TODO.md](TODO.md) for the full milestone roadmap.
 
 Direct GRPO from Base raised greedy test accuracy from **75.06% → 88.48%** in 300 optimizer updates using FSDP2, GPU AdamW, and CUDA IPC weight publication to two rank-local vLLM replicas. Total trainer wall time: **1 h 39 min 35 s**; mean update time: **19.46 s** (rollout: 87.8% of that). CUDA IPC weight publication took **~0.39 s** mean per update.
 
-See [docs/qwen35-4b-grpo-h20.md](docs/qwen35-4b-grpo-h20.md) for the full training curves, runtime profile, and per-checkpoint accuracy table.
+[Evaluation accuracy and response length](docs/asset/qwen35-4b-grpo-h20/evaluation_curves.png) ·
+[Training reward, loss and gradient norm](docs/asset/qwen35-4b-grpo-h20/training_curves.png) ·
+[Runtime breakdown](docs/asset/qwen35-4b-grpo-h20/runtime_profile.png)
 
 ## Documentation
 
@@ -415,7 +419,8 @@ See [docs/qwen35-4b-grpo-h20.md](docs/qwen35-4b-grpo-h20.md) for the full traini
 - [TODO.md](TODO.md) - Implementation roadmap with milestones
 - [docs/hydra_config.md](docs/hydra_config.md) - Hydra field guide for training configuration
 - [docs/kirl_profiler.md](docs/kirl_profiler.md) - Profiler usage and report format
-- [docs/qwen35-4b-grpo-h20.md](docs/qwen35-4b-grpo-h20.md) - Qwen3.5-4B GRPO experiment on 2× H20
+- [docs/rewards.md](docs/rewards.md) - Reward functions, aggregation and scoring services
+- [docs/ops.md](docs/ops.md) - PyTorch, Triton and CUDA backends for training
 
 ## References
 

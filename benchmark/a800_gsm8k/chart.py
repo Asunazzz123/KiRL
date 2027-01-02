@@ -69,4 +69,4 @@ def draw(root):
 
 
 if __name__ == "__main__":
-    draw(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("docs/asset/a800-gsm8k"))
+    draw(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("docs/other/a800-gsm8k"))

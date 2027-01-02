@@ -125,7 +125,7 @@ def trace(name, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=Path("docs/asset/a800-verl-logp"))
+    parser.add_argument("--out", type=Path, default=Path("docs/other/a800-verl-logp"))
     parser.add_argument("--sqlite-dir", type=Path, help="nsys export files named <framework>_<algorithm>.sqlite")
     parser.add_argument("--baseline-only", action="store_true")
     args = parser.parse_args()
