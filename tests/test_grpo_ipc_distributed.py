@@ -39,17 +39,31 @@ def _shards(model):
             for p in model.parameters()]
 
 
-@pytest.mark.parametrize("slots", [None, 2])
-def test_real_ipc_initial_sync_update_and_export(slots):
-    AcceleratorState._reset_state(reset_partial_state=True)
-    GradientState._reset_state()
-    rank = int(os.environ["RANK"])
-    local_rank = int(os.environ["LOCAL_RANK"])
-    torch.cuda.set_device(local_rank)
+@pytest.fixture(scope="module", autouse=True)
+def training_group():
+    # Recreating the default NCCL group between parametrized cases can race
+    # the other rank's teardown and reuse stale rendezvous keys.
+    torch.cuda.set_device(int(os.environ["LOCAL_RANK"]))
     owned_group = not dist.is_initialized()
     if owned_group:
         dist.init_process_group("nccl", timeout=timedelta(seconds=180))
+    try:
+        yield
+    finally:
+        if owned_group and dist.is_initialized():
+            dist.destroy_process_group()
+
+
+@pytest.mark.parametrize("slots", [None, 2])
+@pytest.mark.parametrize("controller_mode", ["local", "managed"])
+def test_real_ipc_initial_sync_update_and_export(slots, controller_mode):
+    AcceleratorState._reset_state(reset_partial_state=True)
+    GradientState._reset_state()
+    rank = int(os.environ["RANK"])
     root = Path(os.environ["KIRL_IPC_TEST_DIR"])
+    if controller_mode == "managed":
+        root = root / "managed"
+        root.mkdir(exist_ok=True)
     if slots is not None:
         root = root / "slots"
         root.mkdir(exist_ok=True)
@@ -69,13 +83,14 @@ def test_real_ipc_initial_sync_update_and_export(slots):
                 ))
                 initial.save_pretrained(source)
                 tokenizer.save_pretrained(source)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - propagate any setup failure to both ranks before startup
                 error[0] = repr(exc)
         dist.broadcast_object_list(error, src=0)
         if error[0] is not None:
             raise RuntimeError(error[0])
         model = LlamaForCausalLM.from_pretrained(source)
         config = resolve_train_config({
+            "controller_mode": controller_mode,
             "output_dir": str(root / "trainer"), "num_steps": 2, "batch_size": 1,
             "gradient_accumulation_steps": 2, "deterministic": False,
             "engine": {"name": "fsdp", "model_id": str(source), "fsdp_version": 2,
@@ -147,5 +162,5 @@ def test_real_ipc_initial_sync_update_and_export(slots):
             assert item["versions"] == ([1, 2] if slots else [1, 1, 2, 2])
             assert item["restored"] and item["reference"] and item["export_matches"] and item["closed"]
     finally:
-        if owned_group and dist.is_initialized():
-            dist.destroy_process_group()
+        AcceleratorState._reset_state(reset_partial_state=True)
+        GradientState._reset_state()

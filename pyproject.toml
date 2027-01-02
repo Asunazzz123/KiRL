@@ -40,6 +40,7 @@ include = ["kirl*"]
 # Stage 6: installed callers need the same registry as source-checkout callers.
 [tool.setuptools.package-data]
 "kirl.config" = ["registry.yaml"]
+"kirl" = ["csrc/CMakeLists.txt", "csrc/**/*.h", "csrc/**/*.cuh", "csrc/**/*.cpp", "csrc/**/*.cu"]
 
 [tool.black]
 line-length = 120

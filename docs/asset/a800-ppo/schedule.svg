@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1344" height="800" viewBox="0 0 1344 800" role="img" aria-labelledby="name desc">
+<title id="name">KiRL 同步 PPO 双卡调度与实测耗时</title>
+<desc id="desc">每张 A800 一个训练进程和一个 TP1 推理副本。vLLM 生成后 CPU 评分，训练模型计算旧值，冻结参考模型计算参考概率。GAE 后联合反传和 AdamW 更新，只将 Actor 发布给推理副本。下方为 25% 基线第 5 步各阶段的两卡实测时间。</desc>
+<style>
+  text{font-family:"PingFang SC","Noto Sans CJK SC","Microsoft Yahei",sans-serif;fill:#172f44;font-size:18px}
+  .title{font-weight:700;font-size:32px}.sub{fill:#486178;font-size:17px}
+  .head{font-weight:600;font-size:19px}.tag{font-size:16px;fill:#4d6478}
+  .axis{font-variant-numeric:tabular-nums;fill:#536b80;font-size:16px}
+  .mid{text-anchor:middle}.mark{font-weight:600;font-size:17px;fill:white}
+  .line{stroke:#dce6ef;fill:none}.links{fill:none;stroke:#6e8296;stroke-width:2;marker-end:url(#arr)}
+</style>
+<defs>
+  <marker id="arr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 7 3.5 0 7Z" fill="#6e8296"/></marker>
+</defs>
+<rect width="1344" height="800" rx="16" fill="#ffffff"/>
+<text x="36" y="52" class="title">一次 PPO 更新如何跨两张卡执行</text>
+<text x="1306" y="50" text-anchor="end" class="sub">KiRL　/　Qwen3.5-4B-Base　/　2 × A800 80 GB</text>
+<text x="36" y="87" class="sub">两卡执行相同流程，各自生成。训练主干与参考模型分别以 FSDP2 跨卡分片。上图按执行顺序排列，列宽不代表耗时。</text>
+<rect x="28" y="111" width="1288" height="381" rx="12" fill="#f5f8fb"/>
+<g class="mid">
+  <text x="276" y="145" class="head">① 采样</text><text x="414" y="145" class="head">② 奖励</text>
+  <text x="552" y="145" class="head">③ 估值</text><text x="690" y="145" class="head">④ 参考</text>
+  <text x="828" y="145" class="head">⑤ 目标</text><text x="966" y="145" class="head">⑥ 训练</text>
+  <text x="1104" y="145" class="head">⑦ 更新</text><text x="1242" y="145" class="head">⑧ 发布</text>
+</g>
+<path class="line" d="M28 163H1316M28 245H1316M28 326H1316M28 407H1316M202 111V492"/>
+<text x="44" y="198" class="head">Actor 推理</text><text x="44" y="222" class="tag">每卡一份 · TP1</text>
+<text x="44" y="278" class="head">Reward / CPU</text><text x="44" y="302" class="tag">规则评分与目标</text>
+<text x="44" y="359" class="head">Actor + Critic</text><text x="44" y="383" class="tag">共享主干 · 双头</text>
+<text x="44" y="440" class="head">Static / Ref</text><text x="44" y="464" class="tag">冻结 · β = 0.01</text>
+<g fill="#17688c"><rect x="215" y="174" width="122" height="60" rx="8"/></g>
+<rect x="353" y="255" width="122" height="60" rx="8" fill="#ad4f1e"/>
+<rect x="491" y="336" width="122" height="60" rx="8" fill="#08786e"/>
+<rect x="629" y="418" width="122" height="60" rx="8" fill="#7356a6"/>
+<rect x="767" y="255" width="122" height="60" rx="8" fill="#405b72"/>
+<rect x="905" y="336" width="122" height="60" rx="8" fill="#354aaa"/>
+<rect x="1043" y="336" width="122" height="60" rx="8" fill="#9f4276"/>
+<rect x="1181" y="174" width="122" height="60" rx="8" fill="#51697f"/>
+<g class="mid">
+  <text class="mark" x="276" y="199">vLLM 生成</text><text class="mark" x="276" y="221">旧 log π</text>
+  <text class="mark" x="414" y="280">GSM8K</text><text class="mark" x="414" y="302">末端得分</text>
+  <text class="mark" x="552" y="361">旧 V</text><text class="mark" x="552" y="383">无梯度</text>
+  <text class="mark" x="690" y="443">参考 log π</text><text class="mark" x="690" y="465">无梯度</text>
+  <text class="mark" x="828" y="280">KL + GAE</text><text class="mark" x="828" y="302">跨卡归一化</text>
+  <text class="mark" x="966" y="361">策略 + 价值</text><text class="mark" x="966" y="383">联合梯度</text>
+  <text class="mark" x="1104" y="361">裁剪梯度</text><text class="mark" x="1104" y="383">AdamW × 1</text>
+  <text class="mark" x="1242" y="199">IPC 确认</text><text class="mark" x="1242" y="221">下一轮</text>
+  <text class="sub" x="760" y="210">推理副本和 KV 池在训练期间继续占用显存</text>
+  <text class="tag" x="1050" y="454">参考模型不参与反传，也不随 Actor 更新</text>
+</g>
+<path class="links" d="M337 204H414V250"/><path class="links" d="M475 285H552V331"/>
+<path class="links" d="M552 396V448H624"/><path class="links" d="M751 448H828V320"/>
+<path class="links" d="M889 285H966V331"/><path class="links" d="M1027 366H1040"/>
+<path class="links" d="M1165 366H1242V239"/>
+<text x="1227" y="290" class="tag" text-anchor="end">仅 Actor</text>
+<text x="36" y="544" font-size="23" style="font-size:23px;font-weight:600">第 5 步实测　·　25% 基线</text>
+<text x="1306" y="542" text-anchor="end" class="sub">各 rank 从本步开始计时　/　总计约 5.83 秒</text>
+<path class="line" d="M214 587V696M394 587V696M574 587V696M754 587V696M934 587V696M1114 587V696M1294 587V696"/>
+<g class="mid">
+  <text x="214" y="578" class="axis">0</text><text x="394" y="578" class="axis">1</text><text x="574" y="578" class="axis">2</text>
+  <text x="754" y="578" class="axis">3</text><text x="934" y="578" class="axis">4</text><text x="1114" y="578" class="axis">5</text><text x="1294" y="578" class="axis">6 s</text>
+</g>
+<text x="42" y="621" class="head">卡 0</text><text x="96" y="621" class="tag">133 tokens</text>
+<text x="42" y="677" class="head">卡 1</text><text x="96" y="677" class="tag">256 tokens</text>
+<g fill="#17688c"><rect x="214.2" y="594" width="420.7" height="40"/><rect x="214.2" y="650" width="770" height="40"/></g>
+<g fill="#08786e"><rect x="635.5" y="594" width="374.4" height="40"/><rect x="984.7" y="650" width="25.4" height="40"/></g>
+<g fill="#7356a6"><rect x="1010" y="594" width="20.7" height="40"/><rect x="1010.3" y="650" width="20.8" height="40"/></g>
+<g fill="#354aaa"><rect x="1032.2" y="594" width="101.1" height="40"/><rect x="1032.4" y="650" width="101.1" height="40"/></g>
+<g fill="#9f4276"><rect x="1136.8" y="594" width="18.1" height="40"/><rect x="1137.2" y="650" width="18.6" height="40"/></g>
+<g fill="#51697f"><rect x="1155.2" y="594" width="108.4" height="40"/><rect x="1156.1" y="650" width="107.6" height="40"/></g>
+<g class="mid">
+  <text class="mark" x="425" y="620">生成 2.34 s</text><text class="mark" x="599" y="676">生成 4.28 s</text>
+  <text class="mark" x="820" y="620">旧 V 阶段 2.08 s（含同步）</text>
+  <text class="mark" x="1083" y="620">前后向</text><text class="mark" x="1083" y="676">前后向</text>
+  <text class="mark" x="1210" y="620">权重同步</text><text class="mark" x="1210" y="676">权重同步</text>
+</g>
+<text x="36" y="735" class="sub">卡 0 提前约 1.94 秒完成采样，两卡却几乎同时完成旧 V。阶段计时包含同步，无法据此将整段耗时归因于 Critic 计算。</text>
+<text x="36" y="766" class="sub">色块沿用上图。两卡规则评分分别约 0.13 和 0.07 ms。GAE、归一化与裁剪未单独计时，空隙也包含记录开销。</text>
+</svg>

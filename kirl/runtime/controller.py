@@ -3,10 +3,13 @@
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from typing import Generic, TypeVar
+from typing import Generic, Protocol, TypeVar
 
 Batch = TypeVar("Batch")
 Result = TypeVar("Result")
+
+# A callback may request a later action, e.g. saving after evaluation.
+ROUND_ACTIONS = ("log", "evaluate", "save")
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,37 @@ class RLState:
         if not self.policy_version <= self.optimizer_step <= self.round_id + 1:
             raise ValueError("Inconsistent synchronous RL counters")
 
+    def validate_completed(self):
+        if self.policy_version != self.optimizer_step or self.optimizer_step > self.round_id:
+            raise ValueError("Only completed rounds can be restored")
+
+
+@dataclass(frozen=True)
+class ControllerSnapshot:
+    """Worker-side read access for callbacks, metrics, evaluation and checkpoints."""
+
+    state: RLState
+    pid: int | None = None
+    phase: str = "idle"
+
+    def checkpoint(self) -> RLState:
+        if self.phase != "idle":
+            raise RuntimeError(f"Expected RL phase idle, got {self.phase}")
+        self.state.validate_completed()
+        return self.state
+
+
+class TrainingGroup(Protocol):
+    """Coarse operations. The group owns the windows, experience and device work."""
+
+    def start(self) -> bool: ...
+    def prepare_window(self, state: RLState) -> bool: ...
+    def collect(self) -> int: ...
+    def update(self) -> bool: ...
+    def publish(self) -> None: ...
+    def commit(self, state: RLState) -> bool: ...
+    def end(self) -> None: ...
+
 
 class RLController(Generic[Batch]):
     """One collection and one optimizer attempt per round, possibly many microbatches.
@@ -34,8 +68,7 @@ class RLController(Generic[Batch]):
 
     def __init__(self, state: RLState | None = None):
         state = state or RLState()
-        if state.policy_version != state.optimizer_step or state.optimizer_step > state.round_id:
-            raise ValueError("Only completed rounds can be restored")
+        state.validate_completed()
         self.state = state
         self.phase = "idle"
         self._pending: deque[Batch] = deque()
@@ -75,6 +108,26 @@ class RLController(Generic[Batch]):
     def checkpoint(self) -> RLState:
         self._require("idle")
         return self.state
+
+    def fit_group(self, group: TrainingGroup, max_rounds: int) -> RLState:
+        """One CPU driver. Workers exchange only control messages and metadata."""
+        self._require("idle")
+        stop = group.start()
+        while not stop and self.state.round_id < max_rounds:
+            if not group.prepare_window(self.state):
+                break
+            self.phase = "collecting"
+            samples = group.collect()
+            if samples <= 0:
+                raise ValueError("Empty RL round")
+            self.phase = "training"
+            skipped = group.update()
+            self.state = replace(self.state, consumed_samples=self.state.consumed_samples + samples)
+            self.phase = "optimizer"
+            self.finish(skipped=skipped, publish=group.publish)
+            stop = group.commit(self.checkpoint())
+        group.end()
+        return self.checkpoint()
 
     def fit(self, runtime):
         """Drive synchronous rounds. Runtime supplies device and data operations."""

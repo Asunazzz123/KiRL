@@ -1,6 +1,6 @@
 # KiRL 的 Hydra 训练配置
 
-从 KiRL 根目录使用项目的 uv 环境运行示例。当前 Hydra 入口完成配置组合、类型与取值校验，并将结果保存为 `resolved_config.yaml`。要执行训练，还需要用解析结果创建 Trainer 并调用 `train()`。[入口](../examples/train_grpo_gsm8k.py) · [配置适配器](../kirl/config/adapters.py)
+从 KiRL 根目录使用项目的 uv 环境运行示例。加上 `--cfg job` 可只检查组合结果。去掉该参数会加载模型、保存配置并执行训练。[入口](../examples/train_grpo_gsm8k.py) · [配置适配器](../kirl/config/adapters.py)
 
 ## 选择配置组与覆盖字段
 
@@ -8,7 +8,7 @@
 
 | 配置组 | 默认选择 | 如何使用 |
 | --- | --- | --- |
-| algo | grpo | 设置组内采样和策略损失。仓库也有 ppo.yaml，但它含有当前 AlgoSchema 未定义的字段，不能直接通过该入口组合 |
+| algo | grpo | 使用 algo=ppo 切换到独立的 PPOTrainer。两者分别配置采样与优势估计 |
 | dataset | gsm8k | 可切换 math，同时按数据集调整路径和筛选条件 |
 | engine | fsdp | 可切换 ddp，影响 Trainer 分布式参数 |
 | optimizer | native | 可切换 hybrid，使适配器生成可注入 Trainer 的混合设备优化器 |
@@ -29,6 +29,64 @@ uv run --no-sync python -m examples.train_grpo_gsm8k \
   engine.cpu_offload=false optimizer.cpu_ratio=0.5 \
   optimizer.sub_group_size=1000000 +optimizer.kwargs.eps=1e-7
 ```
+
+## 旧策略概率来源
+
+GRPO 与 PPO 都支持布尔开关 `algo.recompute_old_log_probs`，默认值为 `false`。
+
+| 配置 | 旧策略 log π 来源 | vLLM 返回内容 |
+| --- | --- | --- |
+| `false` | 采样时返回的逐 token log π | 回答和对应的 log π |
+| `true` | 更新前的训练 Actor 对固定回答的无梯度前向 | 只需回答 |
+
+在 Hydra 入口加 `algo.recompute_old_log_probs=true`。使用 `configs/task_gsm8k.yaml` 时，覆盖 `stages.grpo.config.algo.recompute_old_log_probs=true`。直接构造 Trainer 时传入 `algo_config={"recompute_old_log_probs": True}`。恢复检查点时不得切换来源，缺少该键的历史检查点按关闭处理。
+
+重算时使用与训练前向相同的原始模型分布，不重复采样。非单位温度或 top-k、top-p 截断会使实际采样分布与原始分布不同。这个开关不会额外做重要性采样修正。PPO 先固定旧概率再算 KL 奖励和 GAE。独立主干在重算时同时运行 Actor 和 Critic，由 rollout 提供旧概率时仅运行 Critic 估值。共享模式可直接利用估值时的 Actor logits。参考模型的前向由 `algo.beta` 控制，不受此开关影响。
+
+## PPO
+
+用 `uv run python -m examples.train_grpo_gsm8k algo=ppo --cfg job` 检查组合结果。
+PPO 默认从 Actor 的初始权重复制独立 Critic 主干，两边各自裁剪梯度。两组参数由同一优化器管理，每轮同步更新一次。独立模式需要额外的主干权重、梯度和优化器状态。
+
+在 [PPO 配置](../configs/algo/ppo.yaml) 里设置 `critic_backbone`。命令行可用 `algo=ppo algo.critic_backbone=shared` 恢复旧的共享模式。任务 YAML 的阶段配置如下，其他训练字段沿用任务设置。
+
+```yaml
+stages:
+  ppo:
+    kind: ppo
+    config:
+      algo:
+        critic_backbone: independent  # 改为 shared 复用 Actor 主干
+```
+
+完整检查点保存 Critic 及其优化器状态。恢复训练时主干模式必须一致，缺少该字段的旧 PPO 检查点使用 `shared`。推理权重同步和 HF 模型导出只包含 Actor。
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| critic_backbone | independent | `independent` 使用两套主干，`shared` 让价值头读取 Actor 的最后一层隐藏状态 |
+| group_size / beta | 1 / 0 | 每个 prompt 的回答数，允许单条。beta 大于 0 时启用参考策略 KL 奖励 |
+| gamma / gae_lambda | 0.99 / 0.95 | 折扣因子和 GAE 系数 |
+| clip_ratio / value_clip_ratio | 0.2 / 0.2 | 分别裁剪策略比率和价值变化。cliprange 仅用于 GRPO |
+| value_loss_coef / entropy_coef | 0.5 / 0.01 | 价值损失系数和熵奖励系数 |
+| advantage_normalization | global | global 使用本轮跨 rank 的有效 token，batch 使用本地 microbatch，none 关闭归一化 |
+
+## CPU 集中管理模式
+
+GRPO 和 PPO 支持顶层字段 `controller_mode`。默认值 `local` 保留每个训练 rank 各自执行主循环的方式。
+选择 `managed` 时，rank 0 在单机上启动一个独立 CPU 进程，所有训练 rank 连接同一个 `RLController`。
+训练进程数仍等于训练设备数。主控不占用训练 GPU，也不加入训练通信组。
+
+| 入口 | 启用方式 |
+| --- | --- |
+| `configs/task_gsm8k.yaml` | `stages.grpo.config.controller_mode=managed` |
+| `examples.train_grpo_gsm8k` | `controller_mode=managed`，PPO 另加 `algo=ppo` |
+| Qwen3.5 GRPO / PPO 脚本 | `--controller-mode managed` |
+| Python | 向 `resolve_train_config` 的输入添加 `"controller_mode": "managed"`，或直接给 Trainer 传 `controller_mode="managed"` |
+
+所有 rank 使用相同配置。主控每轮统一下发采样、更新和发布命令，等待各 rank 确认后提交策略版本。
+梯度累积、模型前后向、参数同步和数据加载留在训练进程。各 rank 日志中的 `CPU RLController pid` 应一致。
+可单独设置 `ipc.slots_per_worker` 控制单机请求补位。两种调度开关互相独立。
+控制通道的阶段等待时间沿用 `training_args.ddp_timeout`，单位为秒。详见[执行协议](../ARCHITECTURE.md#managed-execution)。
 
 ## 训练、数据与生成
 

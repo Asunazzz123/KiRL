@@ -84,7 +84,13 @@ def resolve_train_config(
     ``engine.model_id`` still identifies the model loaded by the rollout worker.
     """
     source = cfg if isinstance(cfg, DictConfig) else OmegaConf.create(dict(cfg))
-    validated = OmegaConf.merge(OmegaConf.structured(TrainSchema), source)
+    schema = OmegaConf.structured(TrainSchema)
+    if OmegaConf.select(source, "algo.name") == "ppo":
+        schema.algo.group_size = 1
+        schema.algo.beta = 0.0
+        schema.algo.advantage_normalization = "global"
+        schema.algo.critic_backbone = "independent"
+    validated = OmegaConf.merge(schema, source)
     values = OmegaConf.to_container(validated, resolve=True, throw_on_missing=True)
     algo, engine = values["algo"], values["engine"]
     generation, rollout = values["generation"], values["rollout"]
@@ -93,6 +99,9 @@ def resolve_train_config(
     # 新增算法组件时，在这里设置
     _choice("algo.name", algo["name"], tuple(_REG["algo"]))
     _choice("engine.name", engine["name"], tuple(_REG["engine"]))
+    _choice("controller_mode", values["controller_mode"], ("local", "managed"))
+    if values["controller_mode"] == "managed" and algo["name"] not in ("grpo", "ppo"):
+        raise ValueError("controller_mode=managed is only supported for GRPO and PPO")
     if not external_inputs:
         _choice("dataset.name", dataset["name"], tuple(_REG["dataset"]))
         if dataset["train_path"] is None:
@@ -108,13 +117,34 @@ def resolve_train_config(
         _integer(name, values[name])
     _integer("seed", values["seed"], 0)
     _integer("dataset.seed", dataset["seed"], 0)
-    _integer("algo.group_size", algo["group_size"], 2)
+    is_ppo = algo["name"] == "ppo"
+    recompute = algo["recompute_old_log_probs"]
+    if type(recompute) is not bool:
+        raise ValueError("algo.recompute_old_log_probs must be a boolean")
+    if algo["name"] not in ("grpo", "ppo"):
+        if recompute:
+            raise ValueError("algo.recompute_old_log_probs is only supported for GRPO and PPO")
+        algo.pop("recompute_old_log_probs")
+    _integer("algo.group_size", algo["group_size"], 1 if is_ppo else 2)
     _number("algo.beta", algo["beta"], inclusive=True)
     _number("algo.cliprange", algo["cliprange"], inclusive=True)
     if algo["cliprange"] >= 1:
         raise ValueError("algo.cliprange must be < 1")
     _choice("algo.loss_normalization", algo["loss_normalization"], ("token", "sequence"))
-    _choice("algo.advantage_normalization", algo["advantage_normalization"], ("group",))
+    if is_ppo:
+        _choice("algo.critic_backbone", algo["critic_backbone"], tuple(_REG["critic_backbone"]))
+        _choice("algo.advantage_normalization", algo["advantage_normalization"], ("global", "batch", "none"))
+        for key in ("gamma", "gae_lambda", "clip_ratio", "value_clip_ratio", "value_loss_coef", "entropy_coef"):
+            _number(f"algo.{key}", algo[key], inclusive=True)
+        if algo["gamma"] > 1 or algo["gae_lambda"] > 1 or algo["clip_ratio"] >= 1:
+            raise ValueError("PPO requires gamma and gae_lambda <= 1 and clip_ratio < 1")
+    else:
+        if algo.pop("critic_backbone") is not None:
+            raise ValueError("algo.critic_backbone is only supported for PPO")
+        _choice("algo.advantage_normalization", algo["advantage_normalization"], ("group",))
+        # Preserve existing GRPO resume contracts.
+        for key in ("gamma", "gae_lambda", "clip_ratio", "value_clip_ratio", "value_loss_coef", "entropy_coef"):
+            algo.pop(key)
     _integer("generation.max_new_tokens", generation["max_new_tokens"])
     _number("generation.temperature", generation["temperature"])
     _number("generation.top_p", generation["top_p"])
@@ -138,6 +168,7 @@ def resolve_train_config(
     optimizer_spec = None
     if placement["mode"] == "hybrid":
         import torch
+
         from kirl.engine.optim import HybridDeviceOptimizer
 
         classes = {"adam": "Adam", "adamw": "AdamW", "sgd": "SGD", "muon": "Muon"}
@@ -282,7 +313,7 @@ def resolve_train_config(
     generation_config["stop_token_ids"] = tuple(generation_config["stop_token_ids"])
     generation_config["seed"] = values["seed"]
     generation_output = GenerationConfig(
-        **generation_config, num_return_sequences=algo["group_size"], return_logprobs=True
+        **generation_config, num_return_sequences=algo["group_size"], return_logprobs=not recompute
     )
     rollout_config = None if algo["name"] == "sft" else VLLMBackendConfig(
         **{key: value for key, value in rollout.items() if key != "backend"},

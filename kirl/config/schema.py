@@ -12,9 +12,18 @@ class AlgoSchema:
     name: str = "grpo"
     group_size: int = 4
     beta: float = 0.1
+    # Preserve the input type until validation. OmegaConf would coerce "false" and 1 to bool.
+    recompute_old_log_probs: Any = False
     cliprange: float = 0.2
     loss_normalization: str = "token"
     advantage_normalization: str = "group"
+    critic_backbone: str | None = None  # PPO only. Set the default when selecting the algorithm.
+    clip_ratio: float = 0.2
+    value_clip_ratio: float = 0.2
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+    value_loss_coef: float = 0.5
+    entropy_coef: float = 0.01
     # SFT-specific; unused by GRPO/PPO/DPO
     max_seq_length: int = 2048
 
@@ -144,6 +153,7 @@ class TrainSchema:
     resume_from_checkpoint: str | None = None
     seed: int = 42
     deterministic: bool = True
+    controller_mode: str = "local"
 
 
 def register_configs() -> None:

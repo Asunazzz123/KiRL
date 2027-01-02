@@ -1,10 +1,12 @@
 """Stage 6: Runtime config preserves recipe inputs without initializing devices."""
 
 import sys
+from pathlib import Path
 
+import hydra
 import pytest
 
-from kirl.config import resolve_train_config
+from kirl.config import register_configs, resolve_train_config
 
 
 def _config(**updates):
@@ -77,6 +79,44 @@ def test_native_optimizer_and_sampling_options_preserved():
     assert config.generation.top_k == 12
     assert config.generation.stop_token_ids == (7,)
     assert config.generation.ignore_eos is True
+
+
+@pytest.mark.parametrize("algo", ["grpo", "ppo"])
+def test_old_log_probs_default_to_rollout_and_support_actor_recomputation(algo):
+    config = resolve_train_config(_config(algo={"name": algo}), external_inputs=True)
+    assert config.algo_config["recompute_old_log_probs"] is False
+    assert config.generation.return_logprobs is True
+
+    config.resolved["algo"]["recompute_old_log_probs"] = True
+    enabled = resolve_train_config(config.resolved, external_inputs=True)
+    assert enabled.algo_config["recompute_old_log_probs"] is True
+    assert enabled.generation.return_logprobs is False
+    assert enabled.generation_config == config.generation_config
+
+
+@pytest.mark.parametrize("algo", ["grpo", "ppo"])
+def test_old_log_probs_hydra_override(algo):
+    register_configs()
+    config_dir = Path(__file__).resolve().parents[1] / "configs"
+    with hydra.initialize_config_dir(config_dir=str(config_dir), version_base="1.3"):
+        config = hydra.compose(config_name="train", overrides=[f"algo={algo}", "algo.recompute_old_log_probs=true"])
+    resolved = resolve_train_config(config)
+    assert resolved.algo_config["recompute_old_log_probs"] is True
+    assert resolved.generation.return_logprobs is False
+
+
+@pytest.mark.parametrize("invalid", [0, 1, "false", "true", None, [], {}])
+def test_recompute_old_log_probs_rejects_non_bool(invalid):
+    with pytest.raises(ValueError, match="algo.recompute_old_log_probs"):
+        resolve_train_config(_config(algo={"recompute_old_log_probs": invalid}), external_inputs=True)
+
+
+def test_recompute_old_log_probs_not_an_sft_option():
+    sft = resolve_train_config(_config(algo={"name": "sft"}), external_inputs=True)
+    assert "recompute_old_log_probs" not in sft.algo_config
+    assert sft.generation.return_logprobs is True
+    with pytest.raises(ValueError, match="algo.recompute_old_log_probs"):
+        resolve_train_config(_config(algo={"name": "sft", "recompute_old_log_probs": True}), external_inputs=True)
 
 
 @pytest.mark.parametrize("updates,match", [

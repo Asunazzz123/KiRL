@@ -15,15 +15,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import torch
-from transformers import AutoTokenizer, TrainerCallback
+from qwen35_rl.backend import AuditedVLLMIPCBackend
+from qwen35_rl.phase_profile import PhaseTiming
+from qwen35_rl.training import experiment_config, export_model, load_model, require_sft_export
 from torch.distributed.fsdp import FSDPModule
+from transformers import AutoTokenizer, TrainerCallback
+
 from kirl.algorithms.grpo import GRPOTrainer
 from kirl.datasets import BaseDataset
-from kirl.profiler import ProfilerConfig, create_probe
 from kirl.pipeline.train import train_grpo
-from qwen35_rl.phase_profile import PhaseTiming
-from qwen35_rl.backend import AuditedVLLMIPCBackend
-from qwen35_rl.training import export_model, experiment_config, load_model, require_sft_export
+from kirl.profiler import ProfilerConfig, create_probe
 
 
 def numeric_answer(text):
@@ -119,10 +120,13 @@ def main():
     p.add_argument('--checkpoint-dir', type=Path,
                    help='Trainer output directory, separate from profiling logs')
     p.add_argument('--rollout-python', required=True)
+    p.add_argument('--controller-mode', choices=('local', 'managed'), default='local')
     p.add_argument('--enforce-eager', action='store_true',
                    help='Disable vLLM torch.compile and CUDA Graphs for the rollout baseline')
     p.add_argument('--steps', type=int, default=20)
     p.add_argument('--group-size', type=int, default=4)
+    p.add_argument('--recompute-old-log-probs', action='store_true',
+                   help='Score sampled responses with the training actor before the update')
     p.add_argument('--completion-tokens', type=int, default=256)
     p.add_argument('--profile', action='store_true')
     p.add_argument('--slots-per-worker', type=int, help='Enable centralized rollout with this many sequences per GPU')
@@ -168,6 +172,8 @@ def main():
                                a.steps, 1e-6, a.optimizer, group_size=a.group_size,
                                completion_tokens=a.completion_tokens, worker_python=a.rollout_python,
                                slots_per_worker=a.slots_per_worker, enforce_eager=a.enforce_eager,
+                               controller_mode=a.controller_mode,
+                               recompute_old_log_probs=a.recompute_old_log_probs,
                                gradient_accumulation_steps=a.gradient_accumulation_steps)
     group_was_initialized = torch.distributed.is_initialized()
     try:
