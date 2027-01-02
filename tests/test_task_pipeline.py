@@ -8,7 +8,8 @@ from tests.test_fsdp_reference import _model, _tokenizer
 from tests.test_grpo_pipeline import Backend
 
 
-def test_sft_grpo_task_handoff_and_offline_report(tmp_path, monkeypatch):
+@pytest.mark.parametrize("controller_mode", ["local", "managed"])
+def test_sft_grpo_task_handoff_and_offline_report(tmp_path, monkeypatch, controller_mode):
     from kirl.pipeline import train_grpo as train
 
     backend = Backend()
@@ -36,6 +37,7 @@ def test_sft_grpo_task_handoff_and_offline_report(tmp_path, monkeypatch):
             "sft": {"evaluation": evaluation},
             "grpo": {
                 "config": {
+                    "controller_mode": controller_mode,
                     "engine": {"model_id": "artifact:sft/best"},
                     "num_steps": 1,
                     "rollout": {"gpu_memory_utilization": 0.25},
@@ -56,6 +58,8 @@ def test_sft_grpo_task_handoff_and_offline_report(tmp_path, monkeypatch):
     assert stages["test"]["evaluations"][0]["examples"] == 4
     assert (tmp_path / "disk/tiny/trial/grpo/checkpoints/checkpoint-1/kirl_resume.json").exists()
     assert (run / "stages/sft/logs/train-rank0.log").stat().st_size
+    grpo_log = (run / "stages/grpo/logs/train-rank0.log").read_text()
+    assert ("CPU RLController pid=" in grpo_log) == (controller_mode == "managed")
     assert stages["test"]["status"] == "completed"
     assert backend.closed == 1
     result = json.loads(build_run_report(run).read_text())
