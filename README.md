@@ -36,6 +36,8 @@ KiRL/
 │   │   ├── dpo.py              # DPOTrainer (stub)
 │   │   ├── sft.py              # SFTTrainer
 │   │   └── reward.py           # Compatibility import for math_accuracy_reward
+│   ├── ops/                    # PPO/GRPO and Qwen3.5 operator APIs, PyTorch references and Triton
+│   ├── csrc/                   # Optional CMake torch.ops extension, SM80/SM90 CUDA kernels
 │   ├── reward/                  # Scoring and aggregation
 │   │   ├── controller.py        # Unified scoring interface
 │   │   ├── manager.py           # Function scoring and aggregation
@@ -216,6 +218,9 @@ GRPO and PPO scripts accept `--recompute-old-log-probs`. Keep the same setting w
 See [scoring semantics](docs/hydra_config.md#旧策略概率来源).
 
 ### PPO
+
+[Operator selection and benchmarks](docs/ops.md) covers the fused token statistics,
+terminal GAE, and optional Qwen3.5 Gated DeltaNet training kernels.
 
 `PPOTrainer` and `GRPOTrainer` each inherit directly from `_BaseTrainer`. Use
 `from kirl.pipeline.train import train_ppo` with a resolved PPO config, or
