@@ -6,15 +6,15 @@ from typing import Any
 import torch
 from transformers import PreTrainedModel, TrainingArguments, PreTrainedTokenizerBase
 
-from .base import _BaseTrainer
+from .base import _SupervisedTrainer
 from ..datasets import BaseDataset
 from ..distributed.fsdp_config import FSDPConfig
 from ..distributed.training_backend import TrainingBackend
 from ..utils.logging import Log
 from ..profiler.probe import Probe, NullProbe
 
-class SFTTrainer(_BaseTrainer):
-    """Supervised fine-tuning trainer built on ``_BaseTrainer``.
+class SFTTrainer(_SupervisedTrainer):
+    """Supervised fine-tuning trainer built on ``_SupervisedTrainer``.
 
     Uses the HuggingFace model's built-in cross-entropy loss (via
     ``outputs.loss``) over labelled token sequences.  No rollout, no

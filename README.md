@@ -32,10 +32,20 @@ KiRL/
 │   │   ├── base.py             # _BaseTrainer: shared Trainer infrastructure
 │   │   ├── core_algo.py        # Loss kernels: GRPO, PPO, DPO, Dr.GRPO
 │   │   ├── grpo.py             # GRPOTrainer: rollout, rewards, advantages and policy loss
-│   │   ├── ppo.py              # PPOTrainer (stub)
+│   │   ├── ppo.py              # PPOAlgorithm and PPOTrainer
 │   │   ├── dpo.py              # DPOTrainer (stub)
 │   │   ├── sft.py              # SFTTrainer
-│   │   └── reward.py           # math_accuracy_reward
+│   │   └── reward.py           # Compatibility import for math_accuracy_reward
+│   ├── ops/                    # PPO/GRPO and Qwen3.5 operator APIs, PyTorch references and Triton
+│   ├── csrc/                   # Optional CMake torch.ops extension, SM80/SM90 CUDA kernels
+│   ├── reward/                  # Scoring and aggregation
+│   │   ├── controller.py        # Unified scoring interface
+│   │   ├── manager.py           # Function scoring and aggregation
+│   │   ├── model_manager.py     # Reserved model lifecycle interface
+│   │   ├── protocol.py          # RewardInput, RewardTerm, RewardOutput
+│   │   ├── registry.py          # Built-in and custom scorers
+│   │   ├── model/               # HTTP model adapter
+│   │   └── reward/              # GSM8K, math, format, length
 │   ├── config/                  # Hydra schema + config adapter
 │   │   ├── schema.py           # TrainSchema dataclass (OmegaConf structured)
 │   │   ├── adapters.py         # resolve_train_config: validate + build TrainConfig
@@ -100,7 +110,7 @@ uv sync
 
 ### Task recipes
 
-KiRL composes a task YAML and runs its SFT, GRPO and evaluation stages in the specified order.
+KiRL composes a task YAML and runs its SFT, GRPO, PPO and evaluation stages in the specified order.
 Run the Qwen3.5 GSM8K recipe on two GPUs from the repository root:
 
 ```bash
@@ -135,6 +145,23 @@ configured generation settings. The manifest records every score and points `bes
 highest accuracy export, choosing the earliest step on ties. Set `save_interval` separately
 for resumable checkpoints. The offline report command reads metrics and profiles without
 loading model weights.
+
+### One CPU controller per training job
+
+For single-host GRPO or PPO, append `stages.grpo.config.controller_mode=managed`
+to the task above. The direct Hydra recipe accepts `controller_mode=managed`.
+Both Qwen3.5 online scripts accept `--controller-mode managed`. The default
+`local` keeps the original loop on each rank.
+
+In managed mode `torchrun` still launches one worker per training device.
+Rank 0 starts one additional CPU process outside the training group. This
+process runs [RLController.fit_group](kirl/runtime/controller.py) and issues
+one update command for a whole accumulation window. Each training rank keeps
+its own data, model, optimizer and inference backend. The rank logs show the
+same controller PID. Slot scheduling can be enabled independently.
+
+See [managed execution](ARCHITECTURE.md#managed-execution) for the protocol,
+failure handling and a two-rank CPU test.
 
 ### Single-node slot rollout
 
@@ -174,11 +201,53 @@ uv run python -m examples.train_grpo_gsm8k --cfg job engine=fsdp optimizer=hybri
 
 This command prints the Hydra configuration. Omit `--cfg job` to run the GSM8K training recipe with the configured model and dataset.
 
+### Choosing the old policy scores
+
+GRPO and PPO use the rollout engine's sampled-token log probabilities by default.
+Set `algo.recompute_old_log_probs=true` to obtain them from the training actor before the update.
+The actor scores fixed completions in evaluation mode without gradients. The rollout engine can then
+omit log probabilities. PPO uses the same old log probabilities for KL shaping and the policy ratio.
+
+```bash
+uv run python -m examples.train_grpo_gsm8k algo=grpo algo.recompute_old_log_probs=true --cfg job
+uv run python -m examples.train_grpo_gsm8k algo=ppo algo.recompute_old_log_probs=true --cfg job
+```
+
+For the task recipe, use `stages.grpo.config.algo.recompute_old_log_probs=true`. The Qwen3.5
+GRPO and PPO scripts accept `--recompute-old-log-probs`. Keep the same setting when resuming.
+See [scoring semantics](docs/hydra_config.md#旧策略概率来源) and [A800 measurements](docs/a800-old-log-probs.md).
+
+### PPO
+
+[Operator selection and benchmarks](docs/ops.md) covers the fused token statistics,
+terminal GAE, and optional Qwen3.5 Gated DeltaNet training kernels.
+
+`PPOTrainer` and `GRPOTrainer` each inherit directly from `_BaseTrainer`. Use
+`from kirl.pipeline.train import train_ppo` with a resolved PPO config, or
+inspect the existing GSM8K recipe with the PPO override.
+
+```bash
+uv run python -m examples.train_grpo_gsm8k algo=ppo --cfg job
+```
+
+PPO defaults to `algo.critic_backbone=independent`. The Critic starts from a
+private copy of the Actor's backbone and has a zero-initialized scalar head.
+Budget memory for a second trainable backbone and its optimizer state.
+For the original shared model, including pre-switch PPO checkpoints, use
+`algo=ppo algo.critic_backbone=shared`. The Qwen3.5 script accepts
+`--critic-backbone shared` for the original two-GPU experiment.
+
+Each round updates both roles once. Full checkpoints include the Critic.
+Rollout publication and model exports contain only the Actor.
+See [PPO training](ARCHITECTURE.md#ppotrainer) for the estimator and boundaries.
+The [two-A800 PPO experiment](docs/qwen35-4b-ppo-a800.md) includes a scheduling
+diagram, per-rank measurements and a [reproducible TP=1 run](examples/train_ppo_qwen35_4b.py).
+
 ## Architecture Highlights
 
-GRPO uses KiRL’s [RLController](kirl/runtime/controller.py) and [TrainingRuntime](kirl/runtime/training.py).
+GRPO and PPO use KiRL’s [RLController](kirl/runtime/controller.py) and [TrainingRuntime](kirl/runtime/training.py).
 Each round collects fixed experience, accumulates gradients through Accelerate and publishes weights after a successful optimizer step.
-SFT continues to use Transformers Trainer. The GRPO pipeline resumes native Accelerate checkpoints (schema 2).
+SFT continues to use Transformers Trainer. The online pipelines resume native Accelerate checkpoints (schema 2).
 Earlier HF Trainer checkpoints require the previous code path. Model-only exports retain the Hugging Face format.
 
 
@@ -214,7 +283,7 @@ ProfilerSettings (Hydra adapter)
 
 ### Inference
 
-`vLLMEngine` runs in two modes: embedded (`from_config` → `LLM(...)`) or server (`start_client` launches `vllm.entrypoints.openai.api_server` as a subprocess and connects an OpenAI-compatible client). `generate()` returns `list[GenerationOutput]` with per-token logprobs, consumed directly by the GRPO rollout loop. `update_weight()` loads updated policy weights into the embedded engine.
+`vLLMEngine` runs in two modes: embedded (`from_config` → `LLM(...)`) or server (`start_client` launches `vllm.entrypoints.openai.api_server` as a subprocess and connects an OpenAI-compatible client). `generate()` returns `list[GenerationOutput]` with per-token log probabilities when requested. `update_weight()` loads updated policy weights into the embedded engine.
 
 `VLLMIPCBackend` (in `kirl/engine/inference/vllm_ipc.py`) launches one TP=1 vLLM worker subprocess per trainer rank on the rank's own CUDA device. After each successful optimizer update, `cuda_ipc.py` packs the sharded parameters into bounded chunk buffers, exports them with CUDA IPC handles, and the worker reconstructs the tensors in place — a rank-local, zero-copy weight publication path measured at ~0.39 s mean for a 4B model (see the [experiment report](docs/qwen35-4b-grpo-h20.md)).
 
@@ -261,10 +330,8 @@ deterministic: true
 
 ## Adding New Components
 
-KiRL uses a YAML registry (`kirl/config/registry.yaml`) as the single source of
-truth for supported pluggable names. `resolve_train_config` reads it at import
-time, so the validation whitelist stays in sync automatically — no Python changes
-are needed in `adapters.py` when adding a new name.
+The YAML registry covers algorithms, engines, datasets and generation backends.
+Reward functions use a [Python registry](kirl/reward/registry.py) with explicit calling conventions.
 
 ```yaml
 # kirl/config/registry.yaml
@@ -272,8 +339,28 @@ algo:    [grpo, ppo, dpo]       # add your new algo name here
 engine:  [ddp, fsdp]
 dataset: [gsm8k, math]          # add your new dataset name here
 rollout: [vllm]
-reward:  [gsm8k_reward, math_reward, external_model]
 ```
+
+### Reward functions
+
+Pass an existing callable or a list of callables as `reward_fn`, or omit it to use the
+resolved reward configuration. The default preserves the mean of available scores.
+For a weighted combination, configure the individual components explicitly.
+
+```yaml
+reward:
+  aggregation: weighted_sum
+  functions:
+    - name: gsm8k_reward
+    - name: format_reward
+      weight: 0.1
+    - name: length_reward
+      weight: 0.05
+      kwargs: {budget: 192, decay: 64}
+```
+
+See the [reward guide](docs/rewards.md) for custom group scorers, per-function
+metrics, concurrent execution and the remote scoring protocol.
 
 ### New Algorithm
 
@@ -309,7 +396,8 @@ reward:  [gsm8k_reward, math_reward, external_model]
 | `SFTTrainer` | 🟡 In progress |
 | Training loop (`pipeline/train.py`) | 🔴 Stub |
 | MATH dataset | 🔴 Stub |
-| PPO / DPO trainers | 🔴 Stub |
+| PPOTrainer | Synchronous PPO with a shared value head and masked GAE |
+| DPO trainer | 🔴 Stub |
 
 See [TODO.md](TODO.md) for the full milestone roadmap.
 

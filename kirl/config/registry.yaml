@@ -2,8 +2,9 @@
 # Add a new entry here (plus the corresponding implementation) to extend the system.
 # adapters.py reads this file at import time; no Python changes are needed for new names.
 algo:        [grpo, ppo, dpo, sft]
+critic_backbone: [independent, shared]  # PPO only
 engine:      [ddp, fsdp]
 dataset:     [gsm8k, math]
 rollout:     [vllm_ipc, vllm]
-reward:      [gsm8k_reward, math_reward, external_model]
+# Reward names and modes live in kirl/reward/registry.py.
 checkpoint:  [grpo, ppo, dpo, sft]

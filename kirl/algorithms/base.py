@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, dataclass
 from numbers import Real
-from typing import Any, ClassVar, Literal, TypeAlias
+from typing import Any, ClassVar, Literal
 
 import torch
 from accelerate.utils import gather_object
@@ -23,11 +23,12 @@ from transformers import (
 from ..datasets import BaseDataset
 from ..distributed.fsdp_config import FSDPConfig
 from ..distributed.training_backend import FSDPTrainingBackend, TrainingBackend
+from ..ops import logprob
 from ..profiler import NullProbe, Probe
+from ..reward import RewardFunc as RewardFunc
+from ..reward import RewardOutput
+from ..runtime.training import TrainingRuntime
 from ..utils.logging import Log
-
-RewardFunc: TypeAlias = Callable[..., "list[float | None]"]
-
 
 _DISTRIBUTED_PLATFORM = {
     "FSDP"
@@ -51,6 +52,7 @@ class RolloutData:
     response_mask: torch.Tensor
     old_log_probs: torch.Tensor
     values: torch.Tensor = None
+    reward_output: RewardOutput | None = None
 
     def to(self,device):
         return RolloutData(
@@ -58,7 +60,8 @@ class RolloutData:
             log_probs=self.log_probs.to(device),
             response_mask=self.response_mask.to(device),
             old_log_probs=self.old_log_probs.to(device),
-            values = self.values.to(device) if self.values is not None else None
+            values = self.values.to(device) if self.values is not None else None,
+            reward_output=self.reward_output,
         )
 
 
@@ -251,10 +254,13 @@ class _TrainingSupport:
     def _bind_rollout_policy(self):
         self._rollout_policy = (self.model_wrapped, self.training_backend.rollout_model(self))
 
-    def _iter_policy_params(self):
+    def _iter_policy_params(self, *, submodule=None):
         if self._rollout_policy is None or self._rollout_policy[0] is not self.model_wrapped:
             self._bind_rollout_policy()
-        yield from self.training_backend.parameters(self, self._rollout_policy[1])
+        model = self._rollout_policy[1]
+        if submodule is not None:
+            model = model.get_submodule(submodule)
+        yield from self.training_backend.parameters(self, model)
 
     def store_metrics(
         self,
@@ -387,21 +393,6 @@ class _TrainingSupport:
             raise ValueError(f"{name} must be finite")
         return value
 
-    @staticmethod
-    def _normalize_rewards(
-        reward_fn: "RewardFunc | list[RewardFunc] | None",
-    ) -> "list[RewardFunc]":
-        """Normalize reward_fn input to a non-empty list of callables."""
-        if reward_fn is None:
-            raise ValueError("reward_fn is required; pass at least one reward function")
-        funcs: list[RewardFunc] = [reward_fn] if callable(reward_fn) else list(reward_fn)
-        if not funcs:
-            raise ValueError("reward_fn must contain at least one function")
-        for i, fn in enumerate(funcs):
-            if not callable(fn):
-                raise TypeError(f"reward_fn[{i}] must be callable")
-        return funcs
-
     @classmethod
     def _validate_generation_config(cls, config: Mapping[str, Any]) -> None:
         """
@@ -480,7 +471,51 @@ class _TrainingSupport:
             )
 
 
-class _BaseTrainer(_TrainingSupport, Trainer):
+class _BaseTrainer(_TrainingSupport, TrainingRuntime):
+    """Shared native runtime only. Each RL trainer owns its algorithm and experience lifecycle."""
+
+    @staticmethod
+    def _validate_recompute(algo):
+        if type(algo["recompute_old_log_probs"]) is not bool:
+            raise TypeError("recompute_old_log_probs must be a boolean")
+
+    def _policy_inputs(self, prompts, ids, response_mask):
+        """Construct identical causal contexts for pre-update and differentiable scoring."""
+        device = self.accelerator.device
+        enc = self.processing_class(prompts, return_tensors="pt", padding=True, truncation=False)
+        count = self.algo_config["group_size"]
+        prompt = enc["input_ids"].to(device).repeat_interleave(count, dim=0)
+        prompt_mask = enc["attention_mask"].to(device).repeat_interleave(count, dim=0)
+        actions = ids.to(device)
+        tokens = torch.cat([prompt, actions], dim=1)
+        mask = torch.cat([prompt_mask, response_mask.to(device).long()], dim=1)
+        return actions, tokens, mask, prompt.shape[1]
+
+    @contextmanager
+    def _old_policy(self):
+        """Use eval mode for policy scoring. Leave the legacy value-only forward unchanged."""
+        model = self.model_wrapped
+        switch_mode = self.algo_config["recompute_old_log_probs"] and model.training
+        try:
+            if switch_mode:
+                model.eval()
+            with torch.no_grad(), self.accelerator.autocast():
+                yield model
+        finally:
+            if switch_mode:
+                model.train()
+
+    @staticmethod
+    def _action_log_probs(logits, actions):
+        # Both policy losses use the unfiltered model distribution, not a top-p/top-k distribution.
+        return logprob(logits, actions)
+
+    def _old_action_log_probs(self, logits, actions, response_mask):
+        selected = self._action_log_probs(logits, actions)
+        return selected.float().cpu().masked_fill(~response_mask.bool(), 0.0)
+
+
+class _SupervisedTrainer(_TrainingSupport, Trainer):
     """Supervised training retains the Transformers loop."""
 
     def _prepare_for_training(self, max_steps, train_dataloader, resume_from_checkpoint):

@@ -1,4 +1,4 @@
-"""Hydra entry point for the GSM8K GRPO recipe."""
+"""Hydra entry point for the GSM8K GRPO and PPO recipes."""
 
 from pathlib import Path
 import sys
@@ -23,9 +23,8 @@ def main(cfg: DictConfig) -> None:
     config = resolve_train_config(
         cfg, base_dir=get_original_cwd(), output_dir=HydraConfig.get().runtime.output_dir
     )
-    # Stage 5: keep Hydra parsing thin and reuse the common GRPO execution path.
     result = run_gsm8k(config)
-    print(f"GRPO finished at step {result.global_step}. Final model: {result.export_dir}")
+    print(f"{config.algo_config['name'].upper()} finished at step {result.global_step}. Final model: {result.export_dir}")
 
 
 if __name__ == "__main__":

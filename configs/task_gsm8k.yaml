@@ -33,10 +33,12 @@ shared:
 stages:
   grpo:
     config:
+      controller_mode: local  # Use managed for one CPU controller across training ranks.
       num_steps: 350
       algo:
         group_size: 4
         beta: 0.01
+        recompute_old_log_probs: false
       generation:
         max_new_tokens: 1024
       rollout:
