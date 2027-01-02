@@ -1,6 +1,6 @@
 # 双 A800 的 GSM8K 实验
 
-这套脚本用于 Qwen3.5-4B-Base、单机双 A800 80 GB、20 次同步策略更新。结果与方法见[实验报告](../../docs/a800-gsm8k.md)。本目录保留 KiRL 入口和统一统计程序。第三方源码的版本、补丁及环境重装脚本随实验归档（本地 `artifacts/a800-gsm8k-20270101/`）保存。
+这套脚本用于 Qwen3.5-4B-Base、单机双 A800 80 GB、20 次同步策略更新。见[五组 FSDP2 平均步时分解](../../docs/asset/a800-gsm8k/stages.svg)。本目录保留 KiRL 入口和统一统计程序。第三方源码的版本、补丁及环境重装脚本随实验归档（本地 `artifacts/a800-gsm8k-20270101/`）保存。
 
 ## 复跑 KiRL
 
@@ -28,7 +28,7 @@ done
 
 ## 独立主干 PPO 与 slime 的对照
 
-[双 A800 交互报告](../../docs/a800-backbone-ppo.html) · 本次运行归档（本地 `artifacts/a800-backbone-ppo-U5xMajwd/`）
+[双 A800 训练耗时分解](../../docs/asset/a800-backbone-ppo/time-breakdown.png) · 本次运行归档（本地 `artifacts/a800-backbone-ppo-U5xMajwd/`）
 
 使用上方命令建立新的实验目录并准备题序，跳过原有训练循环。两套框架依次独占两张 GPU。下面假定已配置归档中的 slime Megatron 环境，训练和推理均使用各自的虚拟环境。
 
@@ -53,7 +53,7 @@ bash measure.sh "$out" bash /root/rlbench-mega/run.sh "$out" 20
 
 ## 复跑 KiRL 旧概率开关
 
-[开关实验](../../docs/a800-old-log-probs.md) 沿用上面的模型、环境和题序。若只跑这组对照，在准备好 `train.jsonl` 后跳过上面的训练循环。回到仓库根目录，保留指向实验副本的 `bench` 变量，再执行下面的命令。四组训练按 GRPO 开、关及 PPO 关、开的顺序串行运行，使用独立的初始权重和优化器状态。
+旧概率重算对照沿用上面的模型、环境和题序。若只跑这组对照，在准备好 `train.jsonl` 后跳过上面的训练循环。回到仓库根目录，保留指向实验副本的 `bench` 变量，再执行下面的命令。四组训练按 GRPO 开、关及 PPO 关、开的顺序串行运行，使用独立的初始权重和优化器状态。
 
 ```bash
 cp benchmark/a800_gsm8k/oldprob.sh "$bench/"
@@ -75,7 +75,7 @@ cp benchmark/a800_gsm8k/nsight/{prepare_kirl.py,verify_steps.py,verify_trace.py,
   RECOMPUTE_OLD_LOG_PROBS=1 bash queue.sh kirl_grpo kirl_ppo
   bash export.sh kirl_grpo kirl_ppo
 )
-"$py" benchmark/a800_gsm8k/nsight/preview.py "$bench/traces" "$bench/nsight.html"
+"$py" benchmark/a800_gsm8k/nsight/preview.py "$bench/traces" docs/other/a800-oldprob/nsight.html
 ```
 
 ## 其他框架与环境
@@ -97,6 +97,8 @@ bash measure.sh "$out" bash /root/rlbench-mega/run.sh "$out" 20
 ```
 
 ## 本地复核
+
+默认情况下，`analyze.py` 与 `chart.py` 读写 `docs/other/a800-gsm8k/` 下的统计表和图，`compare_old_probs.py` 和 `compare_recomputed.py` 分别输出到 `docs/other/a800-oldprob/`、`docs/other/a800-verl-logp/`。这些目录仅在本地使用。
 
 批量提取仅依赖 Python 标准库。在本地 KiRL 根目录执行以下命令。原始日志放在 `artifacts/a800-gsm8k-20270101/runs/<框架>_<算法>`，也可以用 `--raw` 指定其他同结构目录。各轮按起止时间戳与 Asia/Shanghai 时区的 GPU 采样关联。
 

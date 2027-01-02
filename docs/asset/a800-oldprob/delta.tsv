@@ -1,3 +1,0 @@
-algo	step_pct	tok_s_pct	slower_steps	delta_mean_s	delta_rollout	delta_old_logp	delta_values	delta_ref	delta_actor	delta_publish	delta_warm_tokens	step1_identical_responses	step1_matched_tokens	step1_reconstructed_off_ratio	logp_abs_mean	logp_abs_p95	logp_abs_max
-grpo	2.5771887	-3.2106289	17	0.1640018	-0.0657083	0.2510901	0	-0.0082121	-0.0081975	-0.0053345	-256	16	1869	1.0009394	0.0100963	0.0685112	0.2126517
-ppo	-1.0018997	1.3927523	5	-0.0665341	-0.0908384	0.003921	-0.0003514	0.0003701	-6.16e-05	0.0155731	133	16	1869	1.0009394	0.0100963	0.0685112	0.2126517

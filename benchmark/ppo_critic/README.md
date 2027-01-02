@@ -1,12 +1,12 @@
 # PPO 的共享梯度正交化与独立 Critic
 
-[10 步对照报告](../../docs/ppo-critic-10step.html) · [四项指标趋势](../../docs/asset/ppo-critic/critic.svg)
+[10 步对照的四项指标趋势](../../docs/asset/ppo-critic/critic.svg)
 
 四个模式都显式设置 `algo.critic_backbone=shared` 来复现实验的初始模型结构。`independent` 组随后由实验脚本复制独立主干，分别裁剪并使用两个 AdamW。正式 PPO 默认使用独立主干，两个主干由同一个优化器更新。
 
 ## 四组 30 步对照
 
-[30 步交互报告](../../docs/ppo-critic-30step.html) · [30 步指标趋势](../../docs/asset/ppo-critic-30step/critic.svg)
+[30 步指标趋势图](../../docs/asset/ppo-critic-30step/critic.svg) · [PNG 版本](../../docs/asset/ppo-critic-30step/critic.png)
 
 第四组 `reverse` 使用共享主干。先把 Actor 梯度沿 Critic 梯度的分量去掉，再加回 0.5 倍未投影的 Critic 梯度。
 令 `c = (gA · gV) / ||gV||²`，全局合成方向是 `(gA - c gV) + 0.5 gV`。

@@ -86,7 +86,7 @@ def matched_prefixes(off, on):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--raw", default=Path("artifacts/a800-oldprob-20270101"), type=Path)
-    parser.add_argument("--out", default=Path("docs/asset/a800-oldprob"), type=Path)
+    parser.add_argument("--out", default=Path("docs/other/a800-oldprob"), type=Path)
     parser.add_argument("--algo", choices=["grpo", "ppo"], nargs="+", default=["grpo", "ppo"])
     args = parser.parse_args()
     summary, steps, pairs, intervals = [], [], [], []

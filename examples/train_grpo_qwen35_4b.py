@@ -1,6 +1,6 @@
 """Two-A800 full-parameter Qwen3.5-4B-Base GRPO experiment.
 
-Launch with torchrun (two ranks); see docs/qwen35-4b-rl.md.
+Use examples/qwen35_rl/run.sh to launch two training ranks with torchrun.
 The vLLM interpreter is isolated from the Trainer interpreter.
 """
 import argparse

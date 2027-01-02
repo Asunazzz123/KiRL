@@ -50,8 +50,9 @@ checkpoints/
 logs/
 wandb/
 *.log
-## visualization
+# Local reports and demonstrations
 index.html
+/docs/other/
 
 # Data
 data/
@@ -82,5 +83,3 @@ proxy.sh
 /.claude/*
 /.codex/*
 /AGENTS.md
-
-
