@@ -153,6 +153,7 @@ class TrainSchema:
     resume_from_checkpoint: str | None = None
     seed: int = 42
     deterministic: bool = True
+    controller_mode: str = "local"
 
 
 def register_configs() -> None:

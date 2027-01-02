@@ -19,7 +19,7 @@ from transformers.trainer_pt_utils import get_parameter_names
 from transformers.trainer_utils import TrainOutput
 
 from ..engine.checkpoint import run_on_main
-from .controller import RLController, RLState
+from .controller import ROUND_ACTIONS, ControllerSnapshot, RLController, RLState
 
 
 class PolicyPublisher:
@@ -48,7 +48,12 @@ class TrainingRuntime:
         processing_class,
         data_collator,
         optimizer_cls_and_kwargs=None,
+        controller_mode="local",
     ):
+        if controller_mode not in ("local", "managed"):
+            raise ValueError("controller_mode must be local or managed")
+        self.controller_mode = controller_mode
+        self.controller = self._controller(RLState())
         self.args = args = args or TrainingArguments(output_dir="output")
         if args.deepspeed:
             raise NotImplementedError("KiRL RL supports DDP and FSDP")
@@ -81,6 +86,12 @@ class TrainingRuntime:
         self.is_deepspeed_enabled = False
         if plugin and not self.is_fsdp_enabled:
             raise ValueError("Requested FSDP but Accelerate did not initialize it")
+
+    def _controller(self, state):
+        if self.controller_mode == "managed":
+            state.validate_completed()
+            return ControllerSnapshot(state)
+        return RLController(state)
 
     def is_world_process_zero(self):
         return self.accelerator.is_main_process
@@ -213,6 +224,10 @@ class TrainingRuntime:
         self.state.global_step = self.controller.state.round_id
         self.state.is_world_process_zero = self.is_world_process_zero()
         self.state.is_local_process_zero = self.accelerator.is_local_main_process
+        if self.controller_mode == "managed":
+            from .worker import serve_training
+
+            return serve_training(self)
         return self.controller.fit(self)
 
     def start(self):
@@ -279,17 +294,39 @@ class TrainingRuntime:
         self.optimizer.zero_grad()
         return skipped
 
+    def update_window(self, pending):
+        """Execute a complete accumulation window locally, including a short final window."""
+        count, loss = len(pending), 0
+        while pending:
+            batch = pending.popleft()
+            last = not pending
+            loss += self.backward(batch, count, last)
+            del batch
+            if not last:
+                self.event("on_substep_end")
+        return loss, self.optimizer_step()
+
     def finish_round(self):
         self.state.global_step = self.controller.state.round_id
         self.state.epoch = self.state.global_step / self.rounds_per_epoch
         self.event("on_step_end")
 
-    def after_round(self, loss):
+    def account_round(self, loss):
         self.total_loss += loss
-        args, step = self.args, self.state.global_step
+        step = self.state.global_step
         epoch_end = step % self.rounds_per_epoch == 0 or step == self.max_rounds
         if epoch_end:
             self.event("on_epoch_end")
+        return epoch_end
+
+    def after_round(self, loss):
+        epoch_end = self.account_round(loss)
+        for action in ROUND_ACTIONS:
+            if self.round_requests(epoch_end)[action]:
+                self.perform_action(action, loss)
+
+    def round_requests(self, epoch_end):
+        args, step = self.args, self.state.global_step
 
         def due(strategy, interval):
             if strategy == "epoch":
@@ -299,11 +336,19 @@ class TrainingRuntime:
             period = math.ceil(interval * self.max_rounds) if interval < 1 else int(interval)
             return step % period == 0
 
-        if (
-            self.control.should_log
+        return {
+            "log": self.control.should_log
             or due(args.logging_strategy, args.logging_steps)
-            or (args.logging_first_step and step == 1)
-        ):
+            or (args.logging_first_step and step == 1),
+            "evaluate": self.control.should_evaluate or due(args.eval_strategy, args.eval_steps),
+            "save": self.control.should_save
+            or due(args.save_strategy, args.save_steps)
+            or (args.save_strategy == "steps" and step == self.max_rounds),
+            "stop": self.control.should_training_stop,
+        }
+
+    def perform_action(self, action, loss):
+        if action == "log":
             self.log(
                 {
                     "loss": self.accelerator.reduce(loss, reduction="mean").item(),
@@ -311,16 +356,14 @@ class TrainingRuntime:
                 }
             )
             self.control.should_log = False
-        if self.control.should_evaluate or due(args.eval_strategy, args.eval_steps):
+        elif action == "evaluate":
             self.evaluate()
             self.control.should_evaluate = False
-        if (
-            self.control.should_save
-            or due(args.save_strategy, args.save_steps)
-            or (args.save_strategy == "steps" and step == self.max_rounds)
-        ):
+        elif action == "save":
             self._checkpoint()
             self.control.should_save = False
+        else:
+            raise ValueError(f"Unknown round action {action!r}")
 
     def log(self, logs):
         self.state.log_history.append(dict(logs, step=self.state.global_step))
@@ -402,5 +445,5 @@ class TrainingRuntime:
             raise ValueError("Checkpoint data cursor requires the original dataset size and training layout")
         if not all((path / f"random_states_{rank}.pkl").is_file() for rank in range(self.accelerator.num_processes)):
             raise ValueError("Checkpoint is missing rank RNG state")
-        self.controller = RLController(state)
+        self.controller = self._controller(state)
         self.accelerator.load_state(str(path))

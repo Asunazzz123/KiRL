@@ -33,6 +33,7 @@ shared:
 stages:
   grpo:
     config:
+      controller_mode: local  # Use managed for one CPU controller across training ranks.
       num_steps: 350
       algo:
         group_size: 4

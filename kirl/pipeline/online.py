@@ -236,6 +236,7 @@ def _train_online(
             probe=probe,
             optimizer_cls_and_kwargs=config.optimizer_cls_and_kwargs,
             training_backend=training_backend(config.resolved["engine"]),
+            **({"controller_mode": "managed"} if config.resolved.get("controller_mode") == "managed" else {}),
         )
         trainer.publish_initial = True
         trainer.resume_contract = contract

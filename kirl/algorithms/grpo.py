@@ -14,7 +14,6 @@ from ..engine.inference.base import GenerationBackend, GenerationConfig
 from ..profiler.probe import NullProbe, Probe
 from ..reward import RewardController, RewardFunc, RewardInput, RewardManager, RewardModelManager
 from ..rollout.runtime import GeneratedBatch, RolloutRuntime, RolloutWindow
-from ..runtime import RLController
 from .base import ReferencePolicyCallback, RolloutData, _BaseTrainer
 from .core_algo import compute_grpo_policy_loss
 
@@ -143,6 +142,7 @@ class GRPOTrainer(_BaseTrainer):
         data_collator=None,
         fsdp_backend_config: FSDPConfig | None = None,
         training_backend: TrainingBackend | None = None,
+        controller_mode: str = "local",
     ):
         args = self._validate_config(args, algo_config, generation_config)
         self.algo_config = {**self._ALGO_DEFAULTS, **(algo_config if algo_config is not None else {})}
@@ -177,6 +177,7 @@ class GRPOTrainer(_BaseTrainer):
             probe=probe,
             fsdp_backend_config=fsdp_backend_config,
             training_backend=training_backend,
+            controller_mode=controller_mode,
         )
         if self.algo_config["beta"] > 0:
             self._create_reference_policy()
@@ -185,7 +186,6 @@ class GRPOTrainer(_BaseTrainer):
         self._initialize_rollout_state()
         self.rollout = RolloutRuntime(self._generation_backend, self._generation_config, tokenizer)
         self.algorithm = GRPOAlgorithm(self.algo_config)
-        self.controller = RLController[GRPOExperience]()
 
     def _setup_generation(
         self,

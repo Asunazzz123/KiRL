@@ -13,7 +13,6 @@ from ..datasets import RLDataCollator
 from ..engine.inference.base import GenerationConfig
 from ..reward import RewardController
 from ..rollout.runtime import RolloutRuntime
-from ..runtime import RLController
 from .base import ReferencePolicyCallback, RolloutData, _BaseTrainer
 from .core_algo import _reduce_ppo_tokens, compute_ppo_policy_loss, compute_ppo_value_loss
 
@@ -184,6 +183,7 @@ class PPOTrainer(_BaseTrainer):
         model_init_kwargs=None,
         tokenizer_init_kwargs=None,
         data_collator=None,
+        controller_mode="local",
         **kwargs,
     ):
         self._validate_config(args, algo_config, generation_config)
@@ -216,6 +216,7 @@ class PPOTrainer(_BaseTrainer):
             eval_dataset=eval_dataset,
             processing_class=tokenizer,
             data_collator=data_collator or RLDataCollator(),
+            controller_mode=controller_mode,
             **kwargs,
         )
         if self.algo_config["beta"] > 0:
@@ -223,7 +224,6 @@ class PPOTrainer(_BaseTrainer):
             self.add_callback(ReferencePolicyCallback(self))
         self.model = self.model_wrapped = _ActorCritic(actor, self.algo_config["critic_backbone"])
         self.rollout = RolloutRuntime(generation_backend, self._generation_config, tokenizer)
-        self.controller = RLController[PPOExperience]()
         self.publish_initial = True
 
     @classmethod

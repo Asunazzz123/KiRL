@@ -144,6 +144,23 @@ highest accuracy export, choosing the earliest step on ties. Set `save_interval`
 for resumable checkpoints. The offline report command reads metrics and profiles without
 loading model weights.
 
+### One CPU controller per training job
+
+For single-host GRPO or PPO, append `stages.grpo.config.controller_mode=managed`
+to the task above. The direct Hydra recipe accepts `controller_mode=managed`.
+Both Qwen3.5 online scripts accept `--controller-mode managed`. The default
+`local` keeps the original loop on each rank.
+
+In managed mode `torchrun` still launches one worker per training device.
+Rank 0 starts one additional CPU process outside the training group. This
+process runs [RLController.fit_group](kirl/runtime/controller.py) and issues
+one update command for a whole accumulation window. Each training rank keeps
+its own data, model, optimizer and inference backend. The rank logs show the
+same controller PID. Slot scheduling can be enabled independently.
+
+See [managed execution](ARCHITECTURE.md#managed-execution) for the protocol,
+failure handling and a two-rank CPU test.
+
 ### Single-node slot rollout
 
 To enable centralized scheduling for the GSM8K task, append these overrides to the

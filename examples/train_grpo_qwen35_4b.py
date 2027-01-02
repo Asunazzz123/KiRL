@@ -120,6 +120,7 @@ def main():
     p.add_argument('--checkpoint-dir', type=Path,
                    help='Trainer output directory, separate from profiling logs')
     p.add_argument('--rollout-python', required=True)
+    p.add_argument('--controller-mode', choices=('local', 'managed'), default='local')
     p.add_argument('--enforce-eager', action='store_true',
                    help='Disable vLLM torch.compile and CUDA Graphs for the rollout baseline')
     p.add_argument('--steps', type=int, default=20)
@@ -171,6 +172,7 @@ def main():
                                a.steps, 1e-6, a.optimizer, group_size=a.group_size,
                                completion_tokens=a.completion_tokens, worker_python=a.rollout_python,
                                slots_per_worker=a.slots_per_worker, enforce_eager=a.enforce_eager,
+                               controller_mode=a.controller_mode,
                                recompute_old_log_probs=a.recompute_old_log_probs,
                                gradient_accumulation_steps=a.gradient_accumulation_steps)
     group_was_initialized = torch.distributed.is_initialized()

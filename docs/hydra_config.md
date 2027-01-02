@@ -70,6 +70,24 @@ stages:
 | value_loss_coef / entropy_coef | 0.5 / 0.01 | 价值损失系数和熵奖励系数 |
 | advantage_normalization | global | global 使用本轮跨 rank 的有效 token，batch 使用本地 microbatch，none 关闭归一化 |
 
+## CPU 集中管理模式
+
+GRPO 和 PPO 支持顶层字段 `controller_mode`。默认值 `local` 保留每个训练 rank 各自执行主循环的方式。
+选择 `managed` 时，rank 0 在单机上启动一个独立 CPU 进程，所有训练 rank 连接同一个 `RLController`。
+训练进程数仍等于训练设备数。主控不占用训练 GPU，也不加入训练通信组。
+
+| 入口 | 启用方式 |
+| --- | --- |
+| `configs/task_gsm8k.yaml` | `stages.grpo.config.controller_mode=managed` |
+| `examples.train_grpo_gsm8k` | `controller_mode=managed`，PPO 另加 `algo=ppo` |
+| Qwen3.5 GRPO / PPO 脚本 | `--controller-mode managed` |
+| Python | 向 `resolve_train_config` 的输入添加 `"controller_mode": "managed"`，或直接给 Trainer 传 `controller_mode="managed"` |
+
+所有 rank 使用相同配置。主控每轮统一下发采样、更新和发布命令，等待各 rank 确认后提交策略版本。
+梯度累积、模型前后向、参数同步和数据加载留在训练进程。各 rank 日志中的 `CPU RLController pid` 应一致。
+可单独设置 `ipc.slots_per_worker` 控制单机请求补位。两种调度开关互相独立。
+控制通道的阶段等待时间沿用 `training_args.ddp_timeout`，单位为秒。详见[执行协议](../ARCHITECTURE.md#managed-execution)。
+
 ## 训练、数据与生成
 
 下表默认值来自组合后的 GRPO + GSM8K 配置。更新步、训练序列和 rollout prompt 使用不同的计数单位。

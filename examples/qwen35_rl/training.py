@@ -18,11 +18,12 @@ def experiment_config(source, output, steps, lr, mode, *, stage="grpo",
                       group_size=4, completion_tokens=256, worker_python=None,
                       slots_per_worker=None, gradient_accumulation_steps=1, enforce_eager=False,
                       gpu_memory_utilization=0.25, beta=0.01, recompute_old_log_probs=False,
-                      critic_backbone=None):
+                      controller_mode="local", critic_backbone=None):
     # Stage 5: translate experiment labels to the shared Stage 2 configuration.
     if mode not in ("fullgpu", "cpu-offload"):
         raise ValueError(f"Unknown optimizer mode {mode}")
     values = {
+        "controller_mode": controller_mode,
         "output_dir": str(output), "num_steps": steps, "batch_size": 1,
         "gradient_accumulation_steps": gradient_accumulation_steps, "seed": 42, "deterministic": False,
         "log_interval": 1,

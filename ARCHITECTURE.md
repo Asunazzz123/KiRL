@@ -55,7 +55,8 @@ Hydra CLI / YAML config
 └─────────────────────────────────────────────────────┘
 ```
 
-KiRL runs PPO and GRPO through `RLController.fit`. Both entry points accept
+KiRL runs PPO and GRPO through `RLController.fit` (local) or
+`RLController.fit_group` (managed). Both entry points accept
 Transformers `TrainingArguments` and experiment callbacks. Supervised fine-tuning
 continues to subclass Transformers `Trainer`.
 
@@ -151,9 +152,64 @@ Profiling is separate from resource scheduling. The launcher owns the Nsight Sys
 
 Policy export keeps each gathered tensor alive until the inference backend consumes it. FSDP1 uses `summon_full_params`, FSDP2 calls `DTensor.full_tensor()` per parameter, and ZeRO-3 uses `GatheredParameters`. DDP and single-device training yield the unwrapped parameters directly.
 
+### Managed execution
+
+`controller_mode=managed` selects a single CPU driver for one online stage on
+one host. The launcher and Accelerate still initialize the training ranks and
+their models. After preparation and optional restore, rank 0 starts a fresh
+Python interpreter with CUDA hidden. All ranks connect directly to the driver
+through a private Unix socket. The driver imports only the standard library
+and the controller module. It stays outside the PyTorch process group.
+
+```text
+                   CPU process · RLController.fit_group
+                           WorkerGroup
+                commands ↓              ↑ status, counts
+          ┌──────────────┴──────────────┴──────────────┐
+    training rank 0                              training rank 1
+    TrainingRuntime  ←────── DDP / FSDP ──────→  TrainingRuntime
+           ↕ CUDA IPC                                   ↕ CUDA IPC
+    local vLLM worker                            local vLLM worker
+```
+
+[WorkerGroup](kirl/runtime/managed.py) sends each command to all ranks before
+waiting. [Training workers](kirl/runtime/worker.py) retain the local loader
+cursor, experience, loss tensors, callbacks and inference backend.
+
+| Driver command | Worker operation | Decision before the next stage |
+|---|---|---|
+| `start` | Bind the policy, perform any initial publication and prepare the reference | Check the restored state and layout across ranks before starting |
+| `prepare` | Fetch the next local accumulation window | Check window lengths and honor epoch-start stop requests before sampling |
+| `collect` | Prepare experience with the existing PPO or GRPO code | Confirm matching microbatch counts and global sample counts |
+| `update` | Drain the window, including gradient accumulation, clipping and one optimizer attempt | Require all ranks to agree on whether the update was skipped |
+| `publish` | Export actor weights to the local inference backend | Wait for all acknowledgements before advancing the logical policy version |
+| `commit` | Install the committed state and run step/epoch hooks | Merge requests across ranks and dispatch logging, evaluation or saving as needed |
+| `end` | Reduce final metrics and run training-end callbacks | Wait for all ranks before export and cleanup |
+
+Only control messages and metadata travel over this socket. Each training
+process exposes a frozen `trainer.controller` snapshot for callbacks, metrics
+and checkpointing. The CPU controller owns the committed counters. A skipped
+update consumes samples and completes a round without publishing. A failed
+publication blocks the commit. Recover from a completed checkpoint with the
+original data and rank layout. The controller mode can change on resume.
+
+The channel uses `training_args.ddp_timeout` in seconds for stage waits. A
+worker exception aborts the group. The launcher and process-group timeout
+still handle ranks blocked inside a collective. This mode retains synchronous
+rounds and the default one-TP=1-worker-per-rank topology. The optional
+`ipc.slots_per_worker` scheduler still assigns requests within one window.
+
+Run a two-rank CPU check with real DDP and synthetic rollout. On macOS set
+`GLOO_SOCKET_IFNAME=lo0` and use a free local master port.
+
+```bash
+uv run torchrun --master-addr=127.0.0.1 --master-port=29601 --nproc-per-node=2 \
+  -m pytest -q tests/test_managed_distributed.py
+```
+
 ### `GRPOTrainer`
 
-Each training rank runs the same synchronous controller. A round covers one
+In local mode each training rank runs the same synchronous controller. A round covers one
 gradient accumulation window, including the short window at an epoch boundary.
 
 ```

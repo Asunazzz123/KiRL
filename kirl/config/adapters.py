@@ -99,6 +99,9 @@ def resolve_train_config(
     # 新增算法组件时，在这里设置
     _choice("algo.name", algo["name"], tuple(_REG["algo"]))
     _choice("engine.name", engine["name"], tuple(_REG["engine"]))
+    _choice("controller_mode", values["controller_mode"], ("local", "managed"))
+    if values["controller_mode"] == "managed" and algo["name"] not in ("grpo", "ppo"):
+        raise ValueError("controller_mode=managed is only supported for GRPO and PPO")
     if not external_inputs:
         _choice("dataset.name", dataset["name"], tuple(_REG["dataset"]))
         if dataset["train_path"] is None:

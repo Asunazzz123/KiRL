@@ -205,6 +205,7 @@ def main():
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rollout-python", required=True)
+    parser.add_argument("--controller-mode", choices=("local", "managed"), default="local")
     parser.add_argument(
         "--critic-backbone",
         choices=("independent", "shared"),
@@ -252,6 +253,7 @@ def main():
         args.optimizer,
         stage="ppo",
         critic_backbone=args.critic_backbone,
+        controller_mode=args.controller_mode,
         group_size=args.group_size,
         completion_tokens=args.tokens,
         worker_python=args.rollout_python,
