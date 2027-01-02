@@ -361,7 +361,7 @@ class GRPOTrainer(_BaseTrainer):
 
         # --- policy forward ---
         with self._probe.stage("grpo.policy_forward"):
-            logits = model(input_ids=input_ids, attention_mask=attn_mask).logits
+            logits = model(input_ids=input_ids, attention_mask=attn_mask, use_cache=False).logits
         # Shift: predict token t from context up to t-1; slice response tokens only.
         log_probs = self._action_log_probs(logits[:, P - 1 : -1], completion_ids)
 
@@ -371,7 +371,7 @@ class GRPOTrainer(_BaseTrainer):
         if beta > 0:
             with self._probe.stage("grpo.reference_forward"), torch.no_grad():
                 ref_logits = self.reference_model(
-                    input_ids=input_ids, attention_mask=attn_mask
+                    input_ids=input_ids, attention_mask=attn_mask, use_cache=False
                 ).logits
                 ref_log_probs = self._action_log_probs(ref_logits[:, P - 1 : -1], completion_ids)
 
