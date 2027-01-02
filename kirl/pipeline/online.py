@@ -90,6 +90,9 @@ def _validate_resume(path, contract):
     if not list(checkpoint.glob("random_states_*.pkl")):
         raise ValueError("KiRL checkpoint has no RNG state")
     actual = json.loads((checkpoint / _RESUME_MANIFEST).read_text(encoding="utf-8"))
+    # Earlier schema-2 runs always sourced old log probabilities from rollout.
+    if isinstance(actual.get("algo_config"), dict) and "recompute_old_log_probs" in contract["algo_config"]:
+        actual["algo_config"].setdefault("recompute_old_log_probs", False)
     if contract["algo_config"].get("name") == "ppo" and isinstance(actual.get("algo_config"), dict):
         # Schema-2 PPO checkpoints predating this setting always reused the actor.
         saved = actual["algo_config"].setdefault("critic_backbone", "shared")

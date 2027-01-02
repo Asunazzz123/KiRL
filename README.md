@@ -182,6 +182,22 @@ uv run python -m examples.train_grpo_gsm8k --cfg job engine=fsdp optimizer=hybri
 
 This command prints the Hydra configuration. Omit `--cfg job` to run the GSM8K training recipe with the configured model and dataset.
 
+### Choosing the old policy scores
+
+GRPO and PPO use the rollout engine's sampled-token log probabilities by default.
+Set `algo.recompute_old_log_probs=true` to obtain them from the training actor before the update.
+The actor scores fixed completions in evaluation mode without gradients. The rollout engine can then
+omit log probabilities. PPO uses the same old log probabilities for KL shaping and the policy ratio.
+
+```bash
+uv run python -m examples.train_grpo_gsm8k algo=grpo algo.recompute_old_log_probs=true --cfg job
+uv run python -m examples.train_grpo_gsm8k algo=ppo algo.recompute_old_log_probs=true --cfg job
+```
+
+For the task recipe, use `stages.grpo.config.algo.recompute_old_log_probs=true`. The Qwen3.5
+GRPO and PPO scripts accept `--recompute-old-log-probs`. Keep the same setting when resuming.
+See [scoring semantics](docs/hydra_config.md#旧策略概率来源).
+
 ### PPO
 
 `PPOTrainer` and `GRPOTrainer` each inherit directly from `_BaseTrainer`. Use
@@ -243,7 +259,7 @@ ProfilerSettings (Hydra adapter)
 
 ### Inference
 
-`vLLMEngine` runs in two modes: embedded (`from_config` → `LLM(...)`) or server (`start_client` launches `vllm.entrypoints.openai.api_server` as a subprocess and connects an OpenAI-compatible client). `generate()` returns `list[GenerationOutput]` with per-token logprobs, consumed directly by the GRPO rollout loop. `update_weight()` loads updated policy weights into the embedded engine.
+`vLLMEngine` runs in two modes: embedded (`from_config` → `LLM(...)`) or server (`start_client` launches `vllm.entrypoints.openai.api_server` as a subprocess and connects an OpenAI-compatible client). `generate()` returns `list[GenerationOutput]` with per-token log probabilities when requested. `update_weight()` loads updated policy weights into the embedded engine.
 
 `VLLMIPCBackend` (in `kirl/engine/inference/vllm_ipc.py`) launches one TP=1 vLLM worker subprocess per trainer rank on the rank's own CUDA device. After each successful optimizer update, `cuda_ipc.py` packs the sharded parameters into bounded chunk buffers, exports them with CUDA IPC handles, and the worker reconstructs the tensors in place — a rank-local, zero-copy weight publication path measured at ~0.39 s mean for a 4B model (see the [experiment report](docs/qwen35-4b-grpo-h20.md)).
 

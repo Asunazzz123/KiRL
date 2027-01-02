@@ -61,7 +61,7 @@ class GRPOAlgorithm:
 
         Args:
             log_probs: Current policy log-probs, shape ``[B, T]``.
-            old_log_probs: Rollout log-probs (detached), shape ``[B, T]``.
+            old_log_probs: Fixed log-probs from rollout or the pre-update actor, shape ``[B, T]``.
             advantages: Group-normalised advantages, shape ``[B]``.
             response_mask: Boolean mask over response tokens, shape ``[B, T]``.
             ref_log_probs: Reference policy log-probs, shape ``[B, T]``.
@@ -112,6 +112,7 @@ class GRPOTrainer(_BaseTrainer):
     _ALGO_DEFAULTS: ClassVar[dict] = {
         "group_size": 4,
         "beta": 0.1,
+        "recompute_old_log_probs": False,
         "cliprange": 0.2,
         "loss_normalization": "token",
         "advantage_normalization": "group",
@@ -203,7 +204,7 @@ class GRPOTrainer(_BaseTrainer):
             stop_token_ids=tuple(gc.get("stop_token_ids", ())),
             ignore_eos=gc.get("ignore_eos", False),
             seed=gc.get("seed"),
-            return_logprobs=True,
+            return_logprobs=not self.algo_config["recompute_old_log_probs"],
         )
         self._generation_backend: GenerationBackend | None = backend
 
@@ -232,6 +233,7 @@ class GRPOTrainer(_BaseTrainer):
             raise ValueError("algo_config.name must be 'grpo'")
 
         cls._validate_generation_config(generation)
+        cls._validate_recompute(algo)
 
         # A single response cannot provide a useful within-group baseline.
         cls._require_int("group_size", algo["group_size"], 2)
@@ -289,11 +291,22 @@ class GRPOTrainer(_BaseTrainer):
             for name, value, count in result.metrics():
                 self.store_metrics({name: value}, weight=count)
             rewards = torch.tensor(result.scores, dtype=torch.float32)
+            old = generated.old_log_probs
+            if self.algo_config["recompute_old_log_probs"]:
+                with self._probe.stage("grpo.old_log_prob"), self._old_policy() as actor:
+                    actions, tokens, mask, width = self._policy_inputs(
+                        prompts, generated.completion_ids, generated.response_mask
+                    )
+                    logits = actor(input_ids=tokens, attention_mask=mask, use_cache=False).logits
+                    old = self._old_action_log_probs(logits[:, width - 1 : -1], actions, generated.response_mask)
+                    del logits
+            if old is None:
+                raise ValueError("Missing GRPO old log probabilities")
             rollout = RolloutData(
                 rewards=rewards,
-                log_probs=torch.zeros_like(generated.old_log_probs),
+                log_probs=torch.zeros_like(old),
                 response_mask=generated.response_mask,
-                old_log_probs=generated.old_log_probs,
+                old_log_probs=old,
                 reward_output=result,
             )
             yield GRPOExperience(prompts, rollout, self.algorithm.advantages(rewards), generated.completion_ids,
@@ -336,39 +349,21 @@ class GRPOTrainer(_BaseTrainer):
         experience: GRPOExperience = inputs["experience"]
         prompts = experience.prompts
         rollout = experience.rollout
-        completion_ids = experience.completion_ids
         advantages = experience.advantages
 
         device = self.accelerator.device
-        completion_ids = completion_ids.to(device)
         response_mask = rollout.response_mask.to(device)
         old_log_probs = rollout.old_log_probs.to(device)
         advantages = advantages.to(device)
-
-        # Encode prompts again to build full input_ids for the policy forward.
-        tokenizer = self.processing_class
-        enc = tokenizer(prompts, return_tensors="pt", padding=True, truncation=False)
-        prompt_ids = enc["input_ids"].to(device)       # [B, P]
-        prompt_mask = enc["attention_mask"].to(device)  # [B, P]
-        G = self.algo_config["group_size"]
-
-        # Repeat each prompt G times to align with completions.
-        prompt_ids = prompt_ids.repeat_interleave(G, dim=0)    # [B*G, P]
-        prompt_mask = prompt_mask.repeat_interleave(G, dim=0)  # [B*G, P]
-
-        input_ids = torch.cat([prompt_ids, completion_ids], dim=1)      # [B*G, P+T]
-        attn_mask = torch.cat([prompt_mask, response_mask.long()], dim=1)
-        P = prompt_ids.shape[1]
+        completion_ids, input_ids, attn_mask, P = self._policy_inputs(
+            prompts, experience.completion_ids, response_mask
+        )
 
         # --- policy forward ---
         with self._probe.stage("grpo.policy_forward"):
             logits = model(input_ids=input_ids, attention_mask=attn_mask).logits
         # Shift: predict token t from context up to t-1; slice response tokens only.
-        shift_logits = logits[:, P - 1:-1, :]          # [B*G, T, V]
-        log_probs = torch.nn.functional.log_softmax(shift_logits, dim=-1)
-        log_probs = log_probs.gather(
-            2, completion_ids.unsqueeze(-1)
-        ).squeeze(-1)                                   # [B*G, T]
+        log_probs = self._action_log_probs(logits[:, P - 1 : -1], completion_ids)
 
         # --- reference forward (KL penalty) ---
         ref_log_probs: torch.Tensor | None = None
@@ -378,11 +373,7 @@ class GRPOTrainer(_BaseTrainer):
                 ref_logits = self.reference_model(
                     input_ids=input_ids, attention_mask=attn_mask
                 ).logits
-                shift_ref = ref_logits[:, P - 1:-1, :]
-                ref_lp = torch.nn.functional.log_softmax(shift_ref, dim=-1)
-                ref_log_probs = ref_lp.gather(
-                    2, completion_ids.unsqueeze(-1)
-                ).squeeze(-1)
+                ref_log_probs = self._action_log_probs(ref_logits[:, P - 1 : -1], completion_ids)
 
         # --- loss ---
         loss, metadata = self.algorithm.compute_loss(

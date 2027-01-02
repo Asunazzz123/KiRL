@@ -115,6 +115,13 @@ def resolve_train_config(
     _integer("seed", values["seed"], 0)
     _integer("dataset.seed", dataset["seed"], 0)
     is_ppo = algo["name"] == "ppo"
+    recompute = algo["recompute_old_log_probs"]
+    if type(recompute) is not bool:
+        raise ValueError("algo.recompute_old_log_probs must be a boolean")
+    if algo["name"] not in ("grpo", "ppo"):
+        if recompute:
+            raise ValueError("algo.recompute_old_log_probs is only supported for GRPO and PPO")
+        algo.pop("recompute_old_log_probs")
     _integer("algo.group_size", algo["group_size"], 1 if is_ppo else 2)
     _number("algo.beta", algo["beta"], inclusive=True)
     _number("algo.cliprange", algo["cliprange"], inclusive=True)
@@ -303,7 +310,7 @@ def resolve_train_config(
     generation_config["stop_token_ids"] = tuple(generation_config["stop_token_ids"])
     generation_config["seed"] = values["seed"]
     generation_output = GenerationConfig(
-        **generation_config, num_return_sequences=algo["group_size"], return_logprobs=True
+        **generation_config, num_return_sequences=algo["group_size"], return_logprobs=not recompute
     )
     rollout_config = None if algo["name"] == "sft" else VLLMBackendConfig(
         **{key: value for key, value in rollout.items() if key != "backend"},

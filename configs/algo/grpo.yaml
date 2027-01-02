@@ -6,6 +6,7 @@ name: grpo
 beta: 0.1  # KL penalty coefficient; 0 disables the KL term
 # Sampling temperature is configured in train.yaml under generation.temperature.
 group_size: 4  # Number of responses per prompt for group normalization
+recompute_old_log_probs: false  # Set true to score sampled tokens with the pre-update training actor.
 
 # Loss configuration
 cliprange: 0.2  # Optional: clip ratio for importance sampling

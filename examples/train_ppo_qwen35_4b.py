@@ -55,6 +55,7 @@ class Audit(NullProbe, TrainerCallback):
             "ppo.rollout",
             "ppo.reward",
             "ppo.old_values",
+            "ppo.old_log_prob",
             "ppo.reference_forward",
             "reference.reshard",
             "train.microstep",
@@ -216,6 +217,11 @@ def main():
     parser.add_argument("--optimizer", choices=("fullgpu", "cpu-offload"), default="fullgpu")
     parser.add_argument("--beta", type=float, default=0.01)
     parser.add_argument(
+        "--recompute-old-log-probs",
+        action="store_true",
+        help="Compute old policy scores with the training actor before GAE",
+    )
+    parser.add_argument(
         "--reshard-reference",
         action="store_true",
         help="Reshard the frozen FSDP2 reference after each collection window",
@@ -252,6 +258,7 @@ def main():
         enforce_eager=True,
         gpu_memory_utilization=args.budget,
         beta=args.beta,
+        recompute_old_log_probs=args.recompute_old_log_probs,
     )
     if rank == 0:
         (args.output / "config.json").write_text(json.dumps(cfg.resolved, indent=2))

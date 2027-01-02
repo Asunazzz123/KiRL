@@ -17,7 +17,8 @@ def load_model(source):
 def experiment_config(source, output, steps, lr, mode, *, stage="grpo",
                       group_size=4, completion_tokens=256, worker_python=None,
                       slots_per_worker=None, gradient_accumulation_steps=1, enforce_eager=False,
-                      gpu_memory_utilization=0.25, beta=0.01, critic_backbone=None):
+                      gpu_memory_utilization=0.25, beta=0.01, recompute_old_log_probs=False,
+                      critic_backbone=None):
     # Stage 5: translate experiment labels to the shared Stage 2 configuration.
     if mode not in ("fullgpu", "cpu-offload"):
         raise ValueError(f"Unknown optimizer mode {mode}")
@@ -25,7 +26,8 @@ def experiment_config(source, output, steps, lr, mode, *, stage="grpo",
         "output_dir": str(output), "num_steps": steps, "batch_size": 1,
         "gradient_accumulation_steps": gradient_accumulation_steps, "seed": 42, "deterministic": False,
         "log_interval": 1,
-        "algo": {"name": stage, "group_size": group_size, "beta": beta},
+        "algo": {"name": stage, "group_size": group_size, "beta": beta,
+                 "recompute_old_log_probs": recompute_old_log_probs},
         "engine": {
             "name": "fsdp", "model_id": str(source), "compute_dtype": "bfloat16", "param_dtype": "bfloat16",
             "learning_rate": lr, "weight_decay": 0.0, "lr_scheduler": "constant",

@@ -12,6 +12,8 @@ class AlgoSchema:
     name: str = "grpo"
     group_size: int = 4
     beta: float = 0.1
+    # Preserve the input type until validation. OmegaConf would coerce "false" and 1 to bool.
+    recompute_old_log_probs: Any = False
     cliprange: float = 0.2
     loss_normalization: str = "token"
     advantage_normalization: str = "group"

@@ -36,6 +36,7 @@ class PPOAlgorithm:
         "group_size": 1,
         "critic_backbone": "independent",
         "beta": 0.0,
+        "recompute_old_log_probs": False,
         "gamma": 0.99,
         "gae_lambda": 0.95,
         "clip_ratio": 0.2,
@@ -195,7 +196,9 @@ class PPOTrainer(_BaseTrainer):
         self.reward_controller = RewardController.wrap(reward_fn)
         self.generation_config = {**self._GENERATION_DEFAULTS, **(generation_config or {})}
         self._generation_config = GenerationConfig(
-            **self.generation_config, num_return_sequences=self.algo_config["group_size"], return_logprobs=True
+            **self.generation_config,
+            num_return_sequences=self.algo_config["group_size"],
+            return_logprobs=not self.algo_config["recompute_old_log_probs"],
         )
         self._generation_backend = generation_backend
         tokenizer = self._resolve_tokenizer(
@@ -232,6 +235,7 @@ class PPOTrainer(_BaseTrainer):
         if algo.get("name", "ppo") != "ppo":
             raise ValueError("algo_config.name must be 'ppo'")
         cls._validate_generation_config({**cls._GENERATION_DEFAULTS, **(generation_config or {})})
+        cls._validate_recompute(algo)
         cls._require_int("group_size", algo["group_size"], 1)
         if cls._require_number("beta", algo["beta"]) < 0:
             raise ValueError("beta must be non-negative")
@@ -290,17 +294,6 @@ class PPOTrainer(_BaseTrainer):
         actor.save_pretrained(output_dir, state_dict=weights)
         self.processing_class.save_pretrained(output_dir)
 
-    def _inputs(self, prompts, ids, rollout):
-        device = self.accelerator.device
-        enc = self.processing_class(prompts, return_tensors="pt", padding=True, truncation=False)
-        count = self.algo_config["group_size"]
-        prompt = enc["input_ids"].to(device).repeat_interleave(count, dim=0)
-        prompt_mask = enc["attention_mask"].to(device).repeat_interleave(count, dim=0)
-        actions = ids.to(device)
-        tokens = torch.cat([prompt, actions], dim=1)
-        mask = torch.cat([prompt_mask, rollout.response_mask.to(device).long()], dim=1)
-        return actions, tokens, mask, prompt.shape[1]
-
     def _collect_rollouts(self, batches):
         window = self.rollout.window(batches)
         pending = []
@@ -316,14 +309,7 @@ class PPOTrainer(_BaseTrainer):
             result = future.result()
             for name, value, count in result.metrics():
                 self.store_metrics({name: value}, weight=count)
-            rollout = RolloutData(
-                rewards=torch.tensor(result.scores, dtype=torch.float32),
-                log_probs=generated.old_log_probs,
-                old_log_probs=generated.old_log_probs,
-                response_mask=generated.response_mask,
-                reward_output=result,
-            )
-            yield prompts, rollout, generated.completion_ids
+            yield prompts, generated, result
 
     @torch.no_grad()
     def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
@@ -334,22 +320,38 @@ class PPOTrainer(_BaseTrainer):
     @torch.no_grad()
     def _collect_experience(self, batches, state, *, evaluation=False):
         experiences = []
-        for prompts, rollout, ids in self._collect_rollouts(batches):
-            actions, tokens, mask, width = self._inputs(prompts, ids, rollout)
-            with self.accelerator.autocast(), self._probe.stage("ppo.old_values"):
-                rollout.values = self.model_wrapped(tokens, mask, width, values_only=True)[1].cpu()
+        recompute = self.algo_config["recompute_old_log_probs"]
+        for prompts, generated, result in self._collect_rollouts(batches):
+            ids = generated.completion_ids
+            actions, tokens, mask, width = self._policy_inputs(prompts, ids, generated.response_mask)
+            # With a private critic, rollout-supplied scores need no actor forward.
+            with self._old_policy() as model:
+                with self._probe.stage("ppo.old_values"):
+                    if not recompute and self.algo_config["critic_backbone"] == "independent":
+                        logits, values = model(tokens, mask, width, values_only=True)
+                    else:
+                        logits, values = model(tokens, mask, width)
+                    values = values.cpu()
+                old = generated.old_log_probs
+                if recompute:
+                    with self._probe.stage("ppo.old_log_prob"):
+                        old = self._old_action_log_probs(logits, actions, generated.response_mask)
+                del logits
+            if old is None:
+                raise ValueError("Missing PPO old log probabilities")
+            rollout = RolloutData(
+                rewards=torch.tensor(result.scores, dtype=torch.float32),
+                log_probs=old,
+                old_log_probs=old,
+                values=values,
+                response_mask=generated.response_mask,
+                reward_output=result,
+            )
             ref = None
             if self.algo_config["beta"]:
                 with self._probe.stage("ppo.reference_forward"), self.accelerator.autocast():
                     logits = self.reference_model(input_ids=tokens, attention_mask=mask, use_cache=False).logits
-                    ref = (
-                        logits[:, width - 1 : -1]
-                        .float()
-                        .log_softmax(-1)
-                        .gather(-1, actions[..., None])
-                        .squeeze(-1)
-                        .cpu()
-                    )
+                    ref = self._action_log_probs(logits[:, width - 1 : -1], actions).cpu()
                     del logits
             advantages, returns = self.algorithm.targets(rollout, ref)
             experiences.append(
@@ -386,7 +388,9 @@ class PPOTrainer(_BaseTrainer):
 
     def compute_loss(self, model, inputs, **kwargs):
         batch = inputs["experience"]
-        actions, tokens, mask, width = self._inputs(batch.prompts, batch.completion_ids, batch.rollout)
+        actions, tokens, mask, width = self._policy_inputs(
+            batch.prompts, batch.completion_ids, batch.rollout.response_mask
+        )
         with self._probe.stage("ppo.policy_forward"):
             logits, values = model(tokens, mask, width)
             log_dist = logits.float().log_softmax(-1)

@@ -30,6 +30,19 @@ uv run --no-sync python -m examples.train_grpo_gsm8k \
   optimizer.sub_group_size=1000000 +optimizer.kwargs.eps=1e-7
 ```
 
+## 旧策略概率来源
+
+GRPO 与 PPO 都支持布尔开关 `algo.recompute_old_log_probs`，默认值为 `false`。
+
+| 配置 | 旧策略 log π 来源 | vLLM 返回内容 |
+| --- | --- | --- |
+| `false` | 采样时返回的逐 token log π | 回答和对应的 log π |
+| `true` | 更新前的训练 Actor 对固定回答的无梯度前向 | 只需回答 |
+
+在 Hydra 入口加 `algo.recompute_old_log_probs=true`。使用 `configs/task_gsm8k.yaml` 时，覆盖 `stages.grpo.config.algo.recompute_old_log_probs=true`。直接构造 Trainer 时传入 `algo_config={"recompute_old_log_probs": True}`。恢复检查点时不得切换来源，缺少该键的历史检查点按关闭处理。
+
+重算时使用与训练前向相同的原始模型分布，不重复采样。非单位温度或 top-k、top-p 截断会使实际采样分布与原始分布不同。这个开关不会额外做重要性采样修正。PPO 先固定旧概率再算 KL 奖励和 GAE。独立主干在重算时同时运行 Actor 和 Critic，由 rollout 提供旧概率时仅运行 Critic 估值。共享模式可直接利用估值时的 Actor logits。参考模型的前向由 `algo.beta` 控制，不受此开关影响。
+
 ## PPO
 
 用 `uv run python -m examples.train_grpo_gsm8k algo=ppo --cfg job` 检查组合结果。

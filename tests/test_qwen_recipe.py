@@ -32,6 +32,14 @@ def test_recipe_preserves_one_epoch_mode(tmp_path, stage):
     assert config.training_args["num_train_epochs"] == 1
 
 
+@pytest.mark.parametrize("stage", ["grpo", "ppo"])
+def test_qwen_actor_scoring_disables_rollout_logprobs(tmp_path, stage):
+    config = experiment_config("qwen-source", tmp_path, 2, 1e-6, "fullgpu", stage=stage,
+                               recompute_old_log_probs=True)
+    assert config.algo_config["recompute_old_log_probs"] is True
+    assert config.generation.return_logprobs is False
+
+
 @pytest.mark.parametrize("beta", [0.0, 0.01])
 def test_ppo_tp1_budget_preserves_learner_and_reference_settings(tmp_path, beta):
     config = experiment_config(

@@ -163,7 +163,7 @@ GRPOTrainer.train → TrainingRuntime.train
   RLController.fit
     start → initial policy publication in train_grpo, prepare frozen reference
     RLController.run_round
-      collect → RolloutRuntime.generate → RewardController → GRPOAlgorithm.advantages
+      collect → RolloutRuntime.generate → RewardController → optional actor scoring → GRPOAlgorithm.advantages
       microbatch → policy/reference forward → GRPOAlgorithm.compute_loss
                  → Accelerator.backward(loss / actual_window_size)
       optimizer_step → clip, step, advance scheduler on success, zero gradients
@@ -175,6 +175,13 @@ Generation runs on the inference backend. Prepared batches stay on CPU until
 consumed. Slot mode issues one generation request for the window. Other backends
 retain one call per microbatch. Padding and group normalization remain local to
 each microbatch. Evaluation prepares separate experience and reports loss only.
+
+With `algo.recompute_old_log_probs=false` the generation backend must supply one
+log probability per action. With the option enabled, the trainer requests only
+tokens, sends the fixed sequence through the wrapped actor in eval mode with
+gradients disabled, and saves the selected scores on CPU before any backward
+pass. Padding is masked. The loss keeps this denominator fixed for the full
+window. A schema-2 checkpoint without this field selects the rollout default.
 
 `trainer.controller.state` and `GRPOTrainResult.rl_state` expose four counters,
 also logged under `rl/`. The zero-based `round_id` advances after every completed
@@ -230,8 +237,10 @@ hidden state, preserving the original parameter names and checkpoint layout.
 
 The last prompt position predicts the first action and its baseline. A no-grad
 pass captures the old values before any microbatch update. An independent Critic
-can score these values without running the Actor. PPO uses the rollout
-log probabilities for both reward shaping and the fixed
+can score these values without running the Actor when rollout supplies the old
+log probabilities. With `recompute_old_log_probs` enabled, the same wrapper
+call also computes Actor logits. PPO
+uses the selected old probabilities for both reward shaping and the fixed
 denominator of the policy ratio. The final valid action receives
 the sequence score. With positive beta each action also receives
 `-beta * (old_log_prob - reference_log_prob)`.
