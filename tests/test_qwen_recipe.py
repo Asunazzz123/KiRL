@@ -25,11 +25,27 @@ def test_recipe_optimizer_placement_does_not_offload_fsdp_parameters(tmp_path, m
     assert config.ipc_options["allowed_missing_prefixes"] == ("model.visual.",)
 
 
-@pytest.mark.parametrize("stage", ["sft", "grpo"])
+@pytest.mark.parametrize("stage", ["sft", "grpo", "ppo"])
 def test_recipe_preserves_one_epoch_mode(tmp_path, stage):
     config = experiment_config("qwen-source", tmp_path, -1, 1e-6, "fullgpu", stage=stage)
     assert config.training_args["max_steps"] == -1
     assert config.training_args["num_train_epochs"] == 1
+
+
+@pytest.mark.parametrize("beta", [0.0, 0.01])
+def test_ppo_tp1_budget_preserves_learner_and_reference_settings(tmp_path, beta):
+    config = experiment_config(
+        "qwen-source", tmp_path, 5, 1e-6, "fullgpu", stage="ppo", group_size=2,
+        completion_tokens=128, enforce_eager=True, gpu_memory_utilization=0.12, beta=beta,
+    )
+    assert config.rollout.tensor_parallel_size == 1
+    assert config.rollout.gpu_memory_utilization == config.resolved["rollout"]["gpu_memory_utilization"] == 0.12
+    assert config.rollout.max_num_seqs == config.generation.num_return_sequences == 2
+    assert config.algo_config["name"] == "ppo"
+    assert config.algo_config["beta"] == beta
+    assert config.algo_config["advantage_normalization"] == "global"
+    assert config.training_args["fsdp_config"]["version"] == 2
+    assert config.training_args["save_strategy"] == "no"
 
 
 def test_sft_manifest_requires_matching_run_optimizer_and_stage(tmp_path):

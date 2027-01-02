@@ -1,6 +1,7 @@
-"""Synchronous PPO for causal language models with a shared actor/critic backbone."""
+"""Synchronous PPO with independent or shared actor and critic backbones."""
 
 from contextlib import closing
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -32,6 +33,7 @@ class PPOAlgorithm:
 
     defaults: ClassVar[dict] = {
         "group_size": 1,
+        "critic_backbone": "independent",
         "beta": 0.0,
         "gamma": 0.99,
         "gae_lambda": 0.95,
@@ -43,8 +45,15 @@ class PPOAlgorithm:
         "advantage_normalization": "global",
     }
 
+    @classmethod
+    def resolve_config(cls, config):
+        algo = {**cls.defaults, **(config or {})}
+        if algo["critic_backbone"] not in ("independent", "shared"):
+            raise ValueError("algo.critic_backbone must be independent or shared")
+        return algo
+
     def __init__(self, config=None):
-        self.config = {**self.defaults, **(config or {})}
+        self.config = self.resolve_config(config)
         self.reduction = self.config["loss_normalization"] + "_mean"
 
     @torch.no_grad()
@@ -113,11 +122,20 @@ class PPOAlgorithm:
 class _ActorCritic(nn.Module):
     """Wrap both heads before distributed preparation and optimizer creation."""
 
-    def __init__(self, actor):
+    def __init__(self, actor, critic_backbone="independent"):
         super().__init__()
         self.actor = actor
         self.config = actor.config
         self._no_split_modules = getattr(actor, "_no_split_modules", None)
+        # Copy the loaded HF backbone before sharding. Tied token embeddings
+        # stay tied within the actor and never alias the critic's embeddings.
+        self.critic = None
+        if critic_backbone == "independent":
+            if actor.base_model is actor:
+                raise ValueError("Independent PPO needs a separate HF base_model. Use algo.critic_backbone=shared.")
+            self.critic = deepcopy(actor.base_model)
+        elif critic_backbone != "shared":
+            raise ValueError(f"Unknown PPO critic_backbone: {critic_backbone!r}")
         hidden = self.config.get_text_config().hidden_size
         self.value_head = nn.Linear(hidden, 1, device=actor.device, dtype=actor.dtype)
         nn.init.zeros_(self.value_head.weight)
@@ -125,19 +143,21 @@ class _ActorCritic(nn.Module):
 
     def gradient_checkpointing_enable(self, **kwargs):
         self.actor.gradient_checkpointing_enable(**kwargs)
+        if self.critic is not None:
+            self.critic.gradient_checkpointing_enable(**kwargs)
 
-    def forward(self, input_ids, attention_mask, prompt_width):
-        output = self.actor(
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            output_hidden_states=True,
-            use_cache=False,
-            return_dict=True,
-        )
+    def forward(self, input_ids, attention_mask, prompt_width, *, values_only=False):
+        inputs = {"input_ids": input_ids, "attention_mask": attention_mask, "use_cache": False, "return_dict": True}
         # The last prompt position predicts both the first action and its baseline.
         positions = slice(prompt_width - 1, -1)
-        hidden = output.hidden_states[-1][:, positions]
-        return output.logits[:, positions], self.value_head(hidden).squeeze(-1).float()
+        if self.critic is None:
+            output = self.actor(**inputs, output_hidden_states=True)
+            hidden = output.hidden_states[-1]
+            logits = output.logits[:, positions]
+        else:
+            logits = None if values_only else self.actor(**inputs).logits[:, positions]
+            hidden = self.critic(**inputs).last_hidden_state
+        return logits, self.value_head(hidden[:, positions]).squeeze(-1).float()
 
 
 class PPOTrainer(_BaseTrainer):
@@ -197,7 +217,7 @@ class PPOTrainer(_BaseTrainer):
         if self.algo_config["beta"] > 0:
             self._create_reference_policy()
             self.add_callback(ReferencePolicyCallback(self))
-        self.model = self.model_wrapped = _ActorCritic(actor)
+        self.model = self.model_wrapped = _ActorCritic(actor, self.algo_config["critic_backbone"])
         self.rollout = RolloutRuntime(generation_backend, self._generation_config, tokenizer)
         self.controller = RLController[PPOExperience]()
         self.publish_initial = True
@@ -207,7 +227,7 @@ class PPOTrainer(_BaseTrainer):
         super()._validate_config(args)
         cls._require_mapping("algo_config", algo_config)
         cls._require_mapping("generation_config", generation_config)
-        algo = {**cls._ALGO_DEFAULTS, **(algo_config or {})}
+        algo = PPOAlgorithm.resolve_config(algo_config)
         if algo.get("name", "ppo") != "ppo":
             raise ValueError("algo_config.name must be 'ppo'")
         cls._validate_generation_config({**cls._GENERATION_DEFAULTS, **(generation_config or {})})
@@ -228,7 +248,10 @@ class PPOTrainer(_BaseTrainer):
             raise ValueError("PPO advantage_normalization must be none, batch or global")
 
     def _iter_policy_params(self):
-        # Never send critic weights or the wrapper prefix to the rollout engine.
+        # Filter before gathering DTensors. FSDP1 needs its root full-parameter context.
+        if not self.is_fsdp_enabled or self.accelerator.state.fsdp_plugin.fsdp_version == 2:
+            yield from super()._iter_policy_params(submodule="actor")
+            return
         with closing(super()._iter_policy_params()) as params:
             for name, param in params:
                 if name.startswith("actor."):
@@ -287,7 +310,7 @@ class PPOTrainer(_BaseTrainer):
         for prompts, rollout, ids in self._collect_rollouts(batches):
             actions, tokens, mask, width = self._inputs(prompts, ids, rollout)
             with self.accelerator.autocast(), self._probe.stage("ppo.old_values"):
-                rollout.values = self.model_wrapped(tokens, mask, width)[1].cpu()
+                rollout.values = self.model_wrapped(tokens, mask, width, values_only=True)[1].cpu()
             ref = None
             if self.algo_config["beta"]:
                 with self._probe.stage("ppo.reference_forward"), self.accelerator.autocast():

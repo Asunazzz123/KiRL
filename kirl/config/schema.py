@@ -15,6 +15,7 @@ class AlgoSchema:
     cliprange: float = 0.2
     loss_normalization: str = "token"
     advantage_normalization: str = "group"
+    critic_backbone: str | None = None  # PPO only. Set the default when selecting the algorithm.
     clip_ratio: float = 0.2
     value_clip_ratio: float = 0.2
     gamma: float = 0.99

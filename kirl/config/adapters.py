@@ -89,6 +89,7 @@ def resolve_train_config(
         schema.algo.group_size = 1
         schema.algo.beta = 0.0
         schema.algo.advantage_normalization = "global"
+        schema.algo.critic_backbone = "independent"
     validated = OmegaConf.merge(schema, source)
     values = OmegaConf.to_container(validated, resolve=True, throw_on_missing=True)
     algo, engine = values["algo"], values["engine"]
@@ -121,12 +122,15 @@ def resolve_train_config(
         raise ValueError("algo.cliprange must be < 1")
     _choice("algo.loss_normalization", algo["loss_normalization"], ("token", "sequence"))
     if is_ppo:
+        _choice("algo.critic_backbone", algo["critic_backbone"], tuple(_REG["critic_backbone"]))
         _choice("algo.advantage_normalization", algo["advantage_normalization"], ("global", "batch", "none"))
         for key in ("gamma", "gae_lambda", "clip_ratio", "value_clip_ratio", "value_loss_coef", "entropy_coef"):
             _number(f"algo.{key}", algo[key], inclusive=True)
         if algo["gamma"] > 1 or algo["gae_lambda"] > 1 or algo["clip_ratio"] >= 1:
             raise ValueError("PPO requires gamma and gae_lambda <= 1 and clip_ratio < 1")
     else:
+        if algo.pop("critic_backbone") is not None:
+            raise ValueError("algo.critic_backbone is only supported for PPO")
         _choice("algo.advantage_normalization", algo["advantage_normalization"], ("group",))
         # Preserve existing GRPO resume contracts.
         for key in ("gamma", "gae_lambda", "clip_ratio", "value_clip_ratio", "value_loss_coef", "entropy_coef"):
@@ -154,6 +158,7 @@ def resolve_train_config(
     optimizer_spec = None
     if placement["mode"] == "hybrid":
         import torch
+
         from kirl.engine.optim import HybridDeviceOptimizer
 
         classes = {"adam": "Adam", "adamw": "AdamW", "sgd": "SGD", "muon": "Muon"}

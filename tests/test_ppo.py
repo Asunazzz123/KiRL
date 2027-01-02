@@ -1,11 +1,14 @@
 """Synthetic PPO math and CPU runtime tests using a deterministic generation backend."""
 
+import json
+
 import pytest
 import torch
 from transformers import LlamaForCausalLM
 
 from kirl.algorithms import GRPOTrainer, PPOAlgorithm, PPOExperience, PPOTrainer, _BaseTrainer
 from kirl.algorithms.base import RolloutData
+from kirl.algorithms.ppo import _ActorCritic
 from kirl.config import resolve_train_config
 from kirl.pipeline.train_ppo import train_ppo
 from kirl.runtime import RLState
@@ -15,6 +18,41 @@ from tests.test_grpo_pipeline import Backend, _config, _inputs
 def config(path, *, steps=2, resume=None, save=False, **overrides):
     raw = _config(path, accumulation=2, steps=steps, resume=resume, save=save).resolved
     return resolve_train_config({**raw, "algo": {"name": "ppo", **overrides}}, external_inputs=True)
+
+
+@pytest.mark.parametrize("backbone", ["independent", "shared"])
+def test_ppo_backbone_initialization_and_gradient_routes(backbone):
+    actor = _inputs()["model"]
+    model = _ActorCritic(actor, backbone)
+    assert not model.value_head.weight.count_nonzero()
+    assert not model.value_head.bias.count_nonzero()
+    if backbone == "independent":
+        assert actor.base_model is not model.critic
+        torch.testing.assert_close(actor.base_model.state_dict(), model.critic.state_dict(), rtol=0, atol=0)
+        actor_storage = {p.data_ptr() for p in actor.parameters()}
+        assert not actor_storage.intersection(p.data_ptr() for p in model.critic.parameters())
+    else:
+        assert model.critic is None
+        assert not any(k.startswith("critic.") for k in model.state_dict())
+
+    # A zero head blocks the first backbone gradient even for a nonzero loss.
+    with torch.no_grad():
+        model.value_head.weight[0, 0] = 1
+    tokens = torch.tensor([[2, 4, 8, 3]])
+    logits, values = model(tokens, torch.ones_like(tokens), 2)
+    assert values.shape == logits.shape[:2] == (1, 2)
+    logits.sum().backward(retain_graph=True)
+    assert all(p.grad is None for p in model.value_head.parameters())
+    if model.critic is not None:
+        assert all(p.grad is None for p in model.critic.parameters())
+    model.zero_grad(set_to_none=True)
+    values.sum().backward()
+    assert model.value_head.weight.grad.count_nonzero()
+    if model.critic is not None:
+        assert all(p.grad is None for p in actor.parameters())
+        assert any(p.grad is not None and p.grad.count_nonzero() for p in model.critic.parameters())
+    else:
+        assert any(p.grad is not None and p.grad.count_nonzero() for p in actor.base_model.parameters())
 
 
 def test_gae_terminal_rewards_and_padding():
@@ -84,7 +122,8 @@ def test_ppo_runtime(tmp_path, mode):
     assert trainer.controller.state == result.rl_state
 
 
-def test_ppo_resume_and_actor_export(tmp_path):
+@pytest.mark.parametrize("backbone", ["independent", "shared"])
+def test_ppo_resume_and_actor_export(tmp_path, backbone):
     trainers = []
 
     def build(**kw):
@@ -92,27 +131,41 @@ def test_ppo_resume_and_actor_export(tmp_path):
         return trainers[-1]
 
     full = train_ppo(
-        config(tmp_path / "full", save=True, group_size=2),
+        config(tmp_path / "full", save=True, group_size=2, critic_backbone=backbone),
         **_inputs(),
         trainer_factory=build,
         generation_backend=Backend(),
         export_dir=tmp_path / "actor",
     )
+    checkpoint = tmp_path / "full/checkpoint-1"
+    manifest = checkpoint / "kirl_resume.json"
+    saved = json.loads(manifest.read_text())
+    assert saved["algo_config"]["critic_backbone"] == backbone
+    if backbone == "shared":
+        # The previous schema-2 layout had no explicit mode and always shared.
+        del saved["algo_config"]["critic_backbone"]
+        manifest.write_text(json.dumps(saved))
+    wrong = "independent" if backbone == "shared" else "shared"
+    with pytest.raises(ValueError, match=f"critic_backbone={backbone}"):
+        train_ppo(
+            config(tmp_path / "wrong", resume=checkpoint, group_size=2, critic_backbone=wrong),
+            **_inputs(),
+            generation_backend=Backend(),
+        )
     resumed = train_ppo(
-        config(tmp_path / "resume", resume=tmp_path / "full/checkpoint-1", group_size=2),
+        config(tmp_path / "resume", resume=checkpoint, group_size=2, critic_backbone=backbone),
         **_inputs(),
         trainer_factory=build,
         generation_backend=Backend(),
     )
     assert resumed.rl_state == full.rl_state == RLState(2, 2, 2, 8)
     torch.testing.assert_close(trainers[0].model.state_dict(), trainers[1].model.state_dict(), rtol=0, atol=0)
+    torch.testing.assert_close(trainers[0].optimizer.state_dict(), trainers[1].optimizer.state_dict(), rtol=0, atol=0)
     actor = LlamaForCausalLM.from_pretrained(full.export_dir)
     torch.testing.assert_close(actor.state_dict(), trainers[0].model.actor.state_dict(), rtol=0, atol=0)
 
 
 def test_ppo_task_stage(tmp_path, monkeypatch):
-    import json
-
     from kirl.pipeline import train_ppo as entry
     from kirl.pipeline.train import run_task
     from tests.test_fsdp_reference import _model, _tokenizer
@@ -207,6 +260,7 @@ def test_ppo_same_policy_action_alignment(tmp_path):
         {"clip_ratio": 1},
         {"advantage_normalization": "group"},
         {"group_size": 0},
+        {"critic_backbone": "unknown"},
     ],
 )
 def test_invalid_ppo_config(tmp_path, invalid):

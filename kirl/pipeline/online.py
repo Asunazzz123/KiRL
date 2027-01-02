@@ -90,6 +90,11 @@ def _validate_resume(path, contract):
     if not list(checkpoint.glob("random_states_*.pkl")):
         raise ValueError("KiRL checkpoint has no RNG state")
     actual = json.loads((checkpoint / _RESUME_MANIFEST).read_text(encoding="utf-8"))
+    if contract["algo_config"].get("name") == "ppo" and isinstance(actual.get("algo_config"), dict):
+        # Schema-2 PPO checkpoints predating this setting always reused the actor.
+        saved = actual["algo_config"].setdefault("critic_backbone", "shared")
+        if saved != contract["algo_config"]["critic_backbone"]:
+            raise ValueError(f"PPO checkpoint requires algo.critic_backbone={saved} to resume")
     if "reward" not in actual:
         warnings.warn("Legacy checkpoint lacks a reward configuration. Verify the original scorers before resuming.")
         contract = {key: value for key, value in contract.items() if key != "reward"}

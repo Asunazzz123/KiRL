@@ -253,10 +253,13 @@ class _TrainingSupport:
     def _bind_rollout_policy(self):
         self._rollout_policy = (self.model_wrapped, self.training_backend.rollout_model(self))
 
-    def _iter_policy_params(self):
+    def _iter_policy_params(self, *, submodule=None):
         if self._rollout_policy is None or self._rollout_policy[0] is not self.model_wrapped:
             self._bind_rollout_policy()
-        yield from self.training_backend.parameters(self, self._rollout_policy[1])
+        model = self._rollout_policy[1]
+        if submodule is not None:
+            model = model.get_submodule(submodule)
+        yield from self.training_backend.parameters(self, model)
 
     def store_metrics(
         self,
