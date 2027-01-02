@@ -26,6 +26,31 @@ done
 
 `kirl.sh` 只在上面新建的实验副本使用。它在该副本关闭 vLLM 的前缀缓存，以免跨权重版本复用缓存。入口在 DataLoader 上显式关闭随机打乱，逐步断言各卡实际题号。原训练配置序列化后的 dataset.shuffle 字段不控制这个自定义 DataLoader。实际每卡 2 题、每题 4 答。数据脚本只取文件前 80 题，输出应为 `95867fffcc5474fc172ca6eb9eed3be790be42cc1b7e077af741fe62815481d4`。
 
+## 独立主干 PPO 与 slime 的对照
+
+[双 A800 交互报告](../../docs/a800-backbone-ppo.html) · 本次运行归档（本地 `artifacts/a800-backbone-ppo-U5xMajwd/`）
+
+使用上方命令建立新的实验目录并准备题序，跳过原有训练循环。两套框架依次独占两张 GPU。下面假定已配置归档中的 slime Megatron 环境，训练和推理均使用各自的虚拟环境。
+
+```bash
+set -euo pipefail
+cd "$bench"
+cmp train.jsonl /root/autodl-tmp/rlbench/train.jsonl
+out="$bench/runs/kirl_ppo"
+bash measure.sh "$out" bash kirl.sh ppo "$out" --steps 20 \
+    --critic-backbone independent --controller-mode managed --recompute-old-log-probs
+out="$bench/runs/slime_ppo"
+bash measure.sh "$out" bash /root/rlbench-mega/run.sh "$out" 20
+```
+
+在仓库根目录，使用实际实验目录替换 `$bench`。
+
+```bash
+.venv/bin/python benchmark/a800_gsm8k/compare_independent.py --raw "$bench" --out "$bench/tables"
+```
+
+统计程序校验两个进程的起止时间、实际题序、每步回答数、策略版本及两套主干的更新。对比周期吞吐时使用 `summary.csv` 中 `2-20` 窗口的 `cycle_tok_s`，它包括步间等待。`tok_s` 使用各步计时之和。`breakdown.csv` 中只有 `additive=1` 的项目可相加，其他行为嵌套明细。
+
 ## 复跑 KiRL 旧概率开关
 
 [开关实验](../../docs/a800-old-log-probs.md) 沿用上面的模型、环境和题序。若只跑这组对照，在准备好 `train.jsonl` 后跳过上面的训练循环。回到仓库根目录，保留指向实验副本的 `bench` 变量，再执行下面的命令。四组训练按 GRPO 开、关及 PPO 关、开的顺序串行运行，使用独立的初始权重和优化器状态。
