@@ -1,0 +1,907 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="1348" viewBox="0 0 1360 1348" role="img">
+<title>PPO 前 30 步的 Critic 变化</title>
+<desc>比较共享联合更新、正向正交化、独立主干、反向正交化的固定集误差、正负样本预测差、训练批误差改善量与价值头范数。</desc>
+<style>text{font-family:Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}path{stroke-linejoin:round;stroke-linecap:round}</style>
+<rect width="1360" height="1348" fill="#F2F5F8" rx="16"/>
+<text x="36.00" y="38.00" font-size="16" fill="#007D72" font-weight="600" text-anchor="start">KiRL     /     PPO     /     优化方法对照</text>
+<text x="34.00" y="82.00" font-size="34" fill="#152D45" font-weight="700" text-anchor="start">PPO 前 30 步的 Critic 变化</text>
+<path d="M504 63 h46" stroke="#405883" stroke-width="4.5" fill="none"/>
+<g transform="translate(527.000 63.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="562.00" y="69.00" font-size="18" fill="#405883" font-weight="600" text-anchor="start">共享联合更新</text>
+<path d="M722 63 h46" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<g transform="translate(745.000 63.000)"><title>正向正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="780.00" y="69.00" font-size="18" fill="#007D72" font-weight="600" text-anchor="start">正向正交化</text>
+<path d="M940 63 h46" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<g transform="translate(963.000 63.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="998.00" y="69.00" font-size="18" fill="#C45419" font-weight="600" text-anchor="start">独立主干</text>
+<path d="M1158 63 h46" stroke="#9333b8" stroke-width="2.6" fill="none" stroke-dasharray="8 5 1 5"/>
+<g transform="translate(1181.000 63.000)"><title>反向正交化</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<text x="1216.00" y="69.00" font-size="18" fill="#9333b8" font-weight="600" text-anchor="start">反向正交化</text>
+<rect x="28" y="110" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="52.00" y="148.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">01</text>
+<text x="88.00" y="149.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">固定集的价值预测误差</text>
+<text x="52.00" y="178.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">预测 V 与固定目标的均方误差，越低越好</text>
+<text x="644.00" y="148.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">刻度 × 10⁻²</text>
+<path d="M126 386.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="391.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.65</text>
+<path d="M126 350.600 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="355.60" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.7</text>
+<path d="M126 315.200 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="320.20" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.75</text>
+<path d="M126 279.800 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="284.80" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.8</text>
+<path d="M126 244.400 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="249.40" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.85</text>
+<path d="M126 209.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="214.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.9</text>
+<text x="126.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">0</text>
+<text x="211.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">5</text>
+<text x="296.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">10</text>
+<text x="381.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">15</text>
+<text x="466.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">20</text>
+<text x="551.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">25</text>
+<text x="636.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">30</text>
+<path d="M126.000 231.189 L143.000 243.188 L160.000 254.347 L177.000 262.452 L194.000 271.276 L211.000 279.300 L228.000 287.022 L245.000 294.858 L262.000 301.170 L279.000 307.633 L296.000 313.828 L313.000 319.462 L330.000 324.621 L347.000 329.307 L364.000 333.869 L381.000 338.128 L398.000 342.063 L415.000 345.307 L432.000 348.256 L449.000 350.644 L466.000 352.475 L483.000 353.818 L500.000 354.702 L517.000 354.803 L534.000 354.357 L551.000 353.331 L568.000 351.629 L585.000 349.588 L602.000 347.150 L619.000 343.990 L636.000 339.959" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M126.000 231.189 L143.000 243.188 L160.000 254.341 L177.000 262.445 L194.000 271.268 L211.000 279.124 L228.000 286.547 L245.000 294.067 L262.000 300.110 L279.000 306.427 L296.000 312.609 L313.000 318.490 L330.000 323.654 L347.000 328.046 L364.000 332.551 L381.000 336.677 L398.000 340.683 L415.000 344.063 L432.000 347.235 L449.000 349.704 L466.000 351.800 L483.000 353.240 L500.000 354.424 L517.000 355.026 L534.000 355.040 L551.000 354.570 L568.000 353.686 L585.000 352.355 L602.000 350.375 L619.000 347.901 L636.000 344.799" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M126.000 231.189 L143.000 243.178 L160.000 254.450 L177.000 262.484 L194.000 271.248 L211.000 278.734 L228.000 286.597 L245.000 294.499 L262.000 300.843 L279.000 307.347 L296.000 313.914 L313.000 320.269 L330.000 326.338 L347.000 331.578 L364.000 336.588 L381.000 341.402 L398.000 345.820 L415.000 349.533 L432.000 352.840 L449.000 355.842 L466.000 358.132 L483.000 359.744 L500.000 360.934 L517.000 361.693 L534.000 361.522 L551.000 360.783 L568.000 359.410 L585.000 357.088 L602.000 353.882 L619.000 349.776 L636.000 344.122" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<path d="M126.000 231.189 L143.000 243.214 L160.000 254.484 L177.000 262.695 L194.000 271.467 L211.000 279.393 L228.000 286.990 L245.000 294.557 L262.000 301.098 L279.000 307.725 L296.000 314.248 L313.000 320.247 L330.000 325.483 L347.000 330.309 L364.000 335.004 L381.000 339.277 L398.000 343.208 L415.000 346.415 L432.000 349.239 L449.000 351.417 L466.000 353.069 L483.000 354.242 L500.000 354.943 L517.000 354.942 L534.000 354.369 L551.000 353.415 L568.000 351.950 L585.000 350.277 L602.000 347.830 L619.000 345.100 L636.000 341.568" stroke="#9333b8" stroke-width="2.6" fill="none" stroke-dasharray="8 5 1 5"/>
+<g transform="translate(126.000 231.189) scale(0.700)"><title>共享联合更新 · 第 0 步 · 0.01868659545</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="143.000" cy="243.188" r="4" fill="transparent"><title>共享联合更新 · 第 1 步 · 0.01851712388</title></circle>
+<circle cx="160.000" cy="254.347" r="4" fill="transparent"><title>共享联合更新 · 第 2 步 · 0.01835950878</title></circle>
+<g transform="translate(177.000 262.452) scale(0.700)"><title>共享联合更新 · 第 3 步 · 0.01824503363</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="194.000" cy="271.276" r="4" fill="transparent"><title>共享联合更新 · 第 4 步 · 0.01812039803</title></circle>
+<circle cx="211.000" cy="279.300" r="4" fill="transparent"><title>共享联合更新 · 第 5 步 · 0.01800706489</title></circle>
+<g transform="translate(228.000 287.022) scale(0.700)"><title>共享联合更新 · 第 6 步 · 0.01789799305</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="245.000" cy="294.858" r="4" fill="transparent"><title>共享联合更新 · 第 7 步 · 0.01778732106</title></circle>
+<circle cx="262.000" cy="301.170" r="4" fill="transparent"><title>共享联合更新 · 第 8 步 · 0.01769815738</title></circle>
+<g transform="translate(279.000 307.633) scale(0.700)"><title>共享联合更新 · 第 9 步 · 0.01760687591</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="296.000" cy="313.828" r="4" fill="transparent"><title>共享联合更新 · 第 10 步 · 0.0175193804</title></circle>
+<circle cx="313.000" cy="319.462" r="4" fill="transparent"><title>共享联合更新 · 第 11 步 · 0.01743980244</title></circle>
+<g transform="translate(330.000 324.621) scale(0.700)"><title>共享联合更新 · 第 12 步 · 0.01736692885</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="347.000" cy="329.307" r="4" fill="transparent"><title>共享联合更新 · 第 13 步 · 0.01730075153</title></circle>
+<circle cx="364.000" cy="333.869" r="4" fill="transparent"><title>共享联合更新 · 第 14 步 · 0.01723631319</title></circle>
+<g transform="translate(381.000 338.128) scale(0.700)"><title>共享联合更新 · 第 15 步 · 0.01717616183</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="398.000" cy="342.063" r="4" fill="transparent"><title>共享联合更新 · 第 16 步 · 0.01712057354</title></circle>
+<circle cx="415.000" cy="345.307" r="4" fill="transparent"><title>共享联合更新 · 第 17 步 · 0.01707476531</title></circle>
+<g transform="translate(432.000 348.256) scale(0.700)"><title>共享联合更新 · 第 18 步 · 0.01703310538</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="449.000" cy="350.644" r="4" fill="transparent"><title>共享联合更新 · 第 19 步 · 0.01699937183</title></circle>
+<circle cx="466.000" cy="352.475" r="4" fill="transparent"><title>共享联合更新 · 第 20 步 · 0.0169735221</title></circle>
+<g transform="translate(483.000 353.818) scale(0.700)"><title>共享联合更新 · 第 21 步 · 0.01695455116</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="500.000" cy="354.702" r="4" fill="transparent"><title>共享联合更新 · 第 22 步 · 0.01694206598</title></circle>
+<circle cx="517.000" cy="354.803" r="4" fill="transparent"><title>共享联合更新 · 第 23 步 · 0.01694063829</title></circle>
+<g transform="translate(534.000 354.357) scale(0.700)"><title>共享联合更新 · 第 24 步 · 0.01694693695</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="551.000" cy="353.331" r="4" fill="transparent"><title>共享联合更新 · 第 25 步 · 0.01696142761</title></circle>
+<circle cx="568.000" cy="351.629" r="4" fill="transparent"><title>共享联合更新 · 第 26 步 · 0.01698546626</title></circle>
+<g transform="translate(585.000 349.588) scale(0.700)"><title>共享联合更新 · 第 27 步 · 0.01701429731</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="602.000" cy="347.150" r="4" fill="transparent"><title>共享联合更新 · 第 28 步 · 0.01704872596</title></circle>
+<circle cx="619.000" cy="343.990" r="4" fill="transparent"><title>共享联合更新 · 第 29 步 · 0.01709336747</title></circle>
+<g transform="translate(636.000 339.959) scale(0.700)"><title>共享联合更新 · 第 30 步 · 0.01715029852</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(126.000 231.189) scale(0.700)"><title>正向正交化 · 第 0 步 · 0.01868659545</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="143.000" cy="243.188" r="4" fill="transparent"><title>正向正交化 · 第 1 步 · 0.01851712388</title></circle>
+<circle cx="160.000" cy="254.341" r="4" fill="transparent"><title>正向正交化 · 第 2 步 · 0.01835959738</title></circle>
+<g transform="translate(177.000 262.445) scale(0.700)"><title>正向正交化 · 第 3 步 · 0.01824512875</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="194.000" cy="271.268" r="4" fill="transparent"><title>正向正交化 · 第 4 步 · 0.01812050972</title></circle>
+<circle cx="211.000" cy="279.124" r="4" fill="transparent"><title>正向正交化 · 第 5 步 · 0.01800954801</title></circle>
+<g transform="translate(228.000 286.547) scale(0.700)"><title>正向正交化 · 第 6 步 · 0.01790470037</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="245.000" cy="294.067" r="4" fill="transparent"><title>正向正交化 · 第 7 步 · 0.01779848871</title></circle>
+<circle cx="262.000" cy="300.110" r="4" fill="transparent"><title>正向正交化 · 第 8 步 · 0.01771313841</title></circle>
+<g transform="translate(279.000 306.427) scale(0.700)"><title>正向正交化 · 第 9 步 · 0.01762391484</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="296.000" cy="312.609" r="4" fill="transparent"><title>正向正交化 · 第 10 步 · 0.01753659696</title></circle>
+<circle cx="313.000" cy="318.490" r="4" fill="transparent"><title>正向正交化 · 第 11 步 · 0.01745353457</title></circle>
+<g transform="translate(330.000 323.654) scale(0.700)"><title>正向正交化 · 第 12 步 · 0.01738059021</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="347.000" cy="328.046" r="4" fill="transparent"><title>正向正交化 · 第 13 步 · 0.01731855356</title></circle>
+<circle cx="364.000" cy="332.551" r="4" fill="transparent"><title>正向正交化 · 第 14 步 · 0.01725492847</title></circle>
+<g transform="translate(381.000 336.677) scale(0.700)"><title>正向正交化 · 第 15 步 · 0.01719664794</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="398.000" cy="340.683" r="4" fill="transparent"><title>正向正交化 · 第 16 步 · 0.01714007371</title></circle>
+<circle cx="415.000" cy="344.063" r="4" fill="transparent"><title>正向正交化 · 第 17 步 · 0.0170923331</title></circle>
+<g transform="translate(432.000 347.235) scale(0.700)"><title>正向正交化 · 第 18 步 · 0.01704752318</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="449.000" cy="349.704" r="4" fill="transparent"><title>正向正交化 · 第 19 步 · 0.01701265528</title></circle>
+<circle cx="466.000" cy="351.800" r="4" fill="transparent"><title>正向正交化 · 第 20 步 · 0.01698304734</title></circle>
+<g transform="translate(483.000 353.240) scale(0.700)"><title>正向正交化 · 第 21 步 · 0.01696271475</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="500.000" cy="354.424" r="4" fill="transparent"><title>正向正交化 · 第 22 步 · 0.01694599382</title></circle>
+<circle cx="517.000" cy="355.026" r="4" fill="transparent"><title>正向正交化 · 第 23 步 · 0.01693748521</title></circle>
+<g transform="translate(534.000 355.040) scale(0.700)"><title>正向正交化 · 第 24 步 · 0.01693728291</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="551.000" cy="354.570" r="4" fill="transparent"><title>正向正交化 · 第 25 步 · 0.01694392617</title></circle>
+<circle cx="568.000" cy="353.686" r="4" fill="transparent"><title>正向正交化 · 第 26 步 · 0.01695641809</title></circle>
+<g transform="translate(585.000 352.355) scale(0.700)"><title>正向正交化 · 第 27 步 · 0.01697521074</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="602.000" cy="350.375" r="4" fill="transparent"><title>正向正交化 · 第 28 步 · 0.01700317942</title></circle>
+<circle cx="619.000" cy="347.901" r="4" fill="transparent"><title>正向正交化 · 第 29 步 · 0.01703811538</title></circle>
+<g transform="translate(636.000 344.799) scale(0.700)"><title>正向正交化 · 第 30 步 · 0.01708193725</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(126.000 231.189) scale(0.700)"><title>独立主干 · 第 0 步 · 0.01868659545</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="143.000" cy="243.178" r="4" fill="transparent"><title>独立主干 · 第 1 步 · 0.01851725398</title></circle>
+<circle cx="160.000" cy="254.450" r="4" fill="transparent"><title>独立主干 · 第 2 步 · 0.01835804851</title></circle>
+<g transform="translate(177.000 262.484) scale(0.700)"><title>独立主干 · 第 3 步 · 0.01824457887</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="194.000" cy="271.248" r="4" fill="transparent"><title>独立主干 · 第 4 步 · 0.0181207852</title></circle>
+<circle cx="211.000" cy="278.734" r="4" fill="transparent"><title>独立主干 · 第 5 步 · 0.0180150549</title></circle>
+<g transform="translate(228.000 286.597) scale(0.700)"><title>独立主干 · 第 6 步 · 0.0179039935</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="245.000" cy="294.499" r="4" fill="transparent"><title>独立主干 · 第 7 步 · 0.01779238982</title></circle>
+<circle cx="262.000" cy="300.843" r="4" fill="transparent"><title>独立主干 · 第 8 步 · 0.01770277894</title></circle>
+<g transform="translate(279.000 307.347) scale(0.700)"><title>独立主干 · 第 9 步 · 0.0176109213</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="296.000" cy="313.914" r="4" fill="transparent"><title>独立主干 · 第 10 步 · 0.01751816871</title></circle>
+<circle cx="313.000" cy="320.269" r="4" fill="transparent"><title>独立主干 · 第 11 步 · 0.01742840388</title></circle>
+<g transform="translate(330.000 326.338) scale(0.700)"><title>独立主干 · 第 12 步 · 0.01734267853</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="347.000" cy="331.578" r="4" fill="transparent"><title>独立主干 · 第 13 步 · 0.01726867027</title></circle>
+<circle cx="364.000" cy="336.588" r="4" fill="transparent"><title>独立主干 · 第 14 步 · 0.0171979072</title></circle>
+<g transform="translate(381.000 341.402) scale(0.700)"><title>独立主干 · 第 15 步 · 0.01712991787</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="398.000" cy="345.820" r="4" fill="transparent"><title>独立主干 · 第 16 步 · 0.01706751373</title></circle>
+<circle cx="415.000" cy="349.533" r="4" fill="transparent"><title>独立主干 · 第 17 步 · 0.01701507544</title></circle>
+<g transform="translate(432.000 352.840) scale(0.700)"><title>独立主干 · 第 18 步 · 0.0169683638</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="449.000" cy="355.842" r="4" fill="transparent"><title>独立主干 · 第 19 步 · 0.01692596742</title></circle>
+<circle cx="466.000" cy="358.132" r="4" fill="transparent"><title>独立主干 · 第 20 步 · 0.01689360956</title></circle>
+<g transform="translate(483.000 359.744) scale(0.700)"><title>独立主干 · 第 21 步 · 0.01687085267</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="500.000" cy="360.934" r="4" fill="transparent"><title>独立主干 · 第 22 步 · 0.01685403501</title></circle>
+<circle cx="517.000" cy="361.693" r="4" fill="transparent"><title>独立主干 · 第 23 步 · 0.01684331687</title></circle>
+<g transform="translate(534.000 361.522) scale(0.700)"><title>独立主干 · 第 24 步 · 0.01684574045</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="551.000" cy="360.783" r="4" fill="transparent"><title>独立主干 · 第 25 步 · 0.01685617923</title></circle>
+<circle cx="568.000" cy="359.410" r="4" fill="transparent"><title>独立主干 · 第 26 步 · 0.01687556991</title></circle>
+<g transform="translate(585.000 357.088) scale(0.700)"><title>独立主干 · 第 27 步 · 0.01690835793</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="602.000" cy="353.882" r="4" fill="transparent"><title>独立主干 · 第 28 步 · 0.01695363935</title></circle>
+<circle cx="619.000" cy="349.776" r="4" fill="transparent"><title>独立主干 · 第 29 步 · 0.01701164402</title></circle>
+<g transform="translate(636.000 344.122) scale(0.700)"><title>独立主干 · 第 30 步 · 0.01709149519</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(126.000 231.189) scale(0.700)"><title>反向正交化 · 第 0 步 · 0.01868659545</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="143.000" cy="243.214" r="4" fill="transparent"><title>反向正交化 · 第 1 步 · 0.01851674819</title></circle>
+<circle cx="160.000" cy="254.484" r="4" fill="transparent"><title>反向正交化 · 第 2 步 · 0.0183575732</title></circle>
+<g transform="translate(177.000 262.695) scale(0.700)"><title>反向正交化 · 第 3 步 · 0.0182415939</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="194.000" cy="271.467" r="4" fill="transparent"><title>反向正交化 · 第 4 步 · 0.01811769664</title></circle>
+<circle cx="211.000" cy="279.393" r="4" fill="transparent"><title>反向正交化 · 第 5 步 · 0.01800574396</title></circle>
+<g transform="translate(228.000 286.990) scale(0.700)"><title>反向正交化 · 第 6 步 · 0.01789845236</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="245.000" cy="294.557" r="4" fill="transparent"><title>反向正交化 · 第 7 步 · 0.01779156396</title></circle>
+<circle cx="262.000" cy="301.098" r="4" fill="transparent"><title>反向正交化 · 第 8 步 · 0.0176991754</title></circle>
+<g transform="translate(279.000 307.725) scale(0.700)"><title>反向正交化 · 第 9 步 · 0.01760558598</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="296.000" cy="314.248" r="4" fill="transparent"><title>反向正交化 · 第 10 步 · 0.01751345119</title></circle>
+<circle cx="313.000" cy="320.247" r="4" fill="transparent"><title>反向正交化 · 第 11 步 · 0.01742870905</title></circle>
+<g transform="translate(330.000 325.483) scale(0.700)"><title>反向正交化 · 第 12 步 · 0.01735475398</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="347.000" cy="330.309" r="4" fill="transparent"><title>反向正交化 · 第 13 步 · 0.01728660141</title></circle>
+<circle cx="364.000" cy="335.004" r="4" fill="transparent"><title>反向正交化 · 第 14 步 · 0.01722027861</title></circle>
+<g transform="translate(381.000 339.277) scale(0.700)"><title>反向正交化 · 第 15 步 · 0.01715992408</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="398.000" cy="343.208" r="4" fill="transparent"><title>反向正交化 · 第 16 步 · 0.01710441048</title></circle>
+<circle cx="415.000" cy="346.415" r="4" fill="transparent"><title>反向正交化 · 第 17 步 · 0.01705911245</title></circle>
+<g transform="translate(432.000 349.239) scale(0.700)"><title>反向正交化 · 第 18 步 · 0.01701922461</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="449.000" cy="351.417" r="4" fill="transparent"><title>反向正交化 · 第 19 步 · 0.01698846038</title></circle>
+<circle cx="466.000" cy="353.069" r="4" fill="transparent"><title>反向正交化 · 第 20 步 · 0.01696512665</title></circle>
+<g transform="translate(483.000 354.242) scale(0.700)"><title>反向正交化 · 第 21 步 · 0.01694855303</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="500.000" cy="354.943" r="4" fill="transparent"><title>反向正交化 · 第 22 步 · 0.01693866231</title></circle>
+<circle cx="517.000" cy="354.942" r="4" fill="transparent"><title>反向正交化 · 第 23 步 · 0.0169386679</title></circle>
+<g transform="translate(534.000 354.369) scale(0.700)"><title>反向正交化 · 第 24 步 · 0.01694676349</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="551.000" cy="353.415" r="4" fill="transparent"><title>反向正交化 · 第 25 步 · 0.0169602392</title></circle>
+<circle cx="568.000" cy="351.950" r="4" fill="transparent"><title>反向正交化 · 第 26 步 · 0.01698092874</title></circle>
+<g transform="translate(585.000 350.277) scale(0.700)"><title>反向正交化 · 第 27 步 · 0.01700455689</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="602.000" cy="347.830" r="4" fill="transparent"><title>反向正交化 · 第 28 步 · 0.01703912433</title></circle>
+<circle cx="619.000" cy="345.100" r="4" fill="transparent"><title>反向正交化 · 第 29 步 · 0.01707768751</title></circle>
+<g transform="translate(636.000 341.568) scale(0.700)"><title>反向正交化 · 第 30 步 · 0.01712756546</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<path d="M51 432 h594" stroke="#E2E8EE"/>
+<text x="52.00" y="465.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">第 30 步</text>
+<g transform="translate(135.000 459.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="151.00" y="465.00" font-size="16" fill="#405883" font-weight="600" text-anchor="start">0.0171503</text>
+<g transform="translate(268.000 459.000)"><title>正向正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="284.00" y="465.00" font-size="16" fill="#007D72" font-weight="600" text-anchor="start">0.0170819</text>
+<g transform="translate(401.000 459.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="417.00" y="465.00" font-size="16" fill="#C45419" font-weight="600" text-anchor="start">0.0170915</text>
+<g transform="translate(534.000 459.000)"><title>反向正交化</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<text x="550.00" y="465.00" font-size="16" fill="#9333b8" font-weight="600" text-anchor="start">0.0171276</text>
+<rect x="692" y="110" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="716.00" y="148.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">02</text>
+<text x="752.00" y="149.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">固定集的正负样本预测差</text>
+<text x="716.00" y="178.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">正奖励回答的平均 V 减去零奖励回答的平均 V，按有效 token 统计</text>
+<text x="1308.00" y="148.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">刻度 × 10⁻²</text>
+<path d="M790 386.000 H1300" stroke="#A0B1C3" stroke-width="1.2"/>
+<text x="774.00" y="391.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0</text>
+<path d="M790 341.750 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="346.75" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0.25</text>
+<path d="M790 297.500 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="302.50" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0.5</text>
+<path d="M790 253.250 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="258.25" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0.75</text>
+<path d="M790 209.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="214.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1</text>
+<text x="790.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">0</text>
+<text x="875.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">5</text>
+<text x="960.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">10</text>
+<text x="1045.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">15</text>
+<text x="1130.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">20</text>
+<text x="1215.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">25</text>
+<text x="1300.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">30</text>
+<path d="M790.000 386.000 L807.000 381.108 L824.000 376.239 L841.000 372.514 L858.000 368.494 L875.000 364.686 L892.000 360.727 L909.000 356.609 L926.000 353.125 L943.000 349.210 L960.000 345.326 L977.000 341.476 L994.000 337.678 L1011.000 333.855 L1028.000 329.718 L1045.000 325.374 L1062.000 320.968 L1079.000 316.635 L1096.000 312.566 L1113.000 308.115 L1130.000 303.553 L1147.000 299.413 L1164.000 294.804 L1181.000 290.286 L1198.000 285.512 L1215.000 280.692 L1232.000 275.850 L1249.000 271.581 L1266.000 267.187 L1283.000 262.729 L1300.000 258.277" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M790.000 386.000 L807.000 381.108 L824.000 376.259 L841.000 372.433 L858.000 368.444 L875.000 364.801 L892.000 360.950 L909.000 357.051 L926.000 353.746 L943.000 350.170 L960.000 346.306 L977.000 342.344 L994.000 338.530 L1011.000 334.994 L1028.000 331.139 L1045.000 327.059 L1062.000 322.572 L1079.000 318.372 L1096.000 313.681 L1113.000 309.697 L1130.000 305.077 L1147.000 301.310 L1164.000 296.935 L1181.000 292.378 L1198.000 287.946 L1215.000 283.647 L1232.000 278.979 L1249.000 274.352 L1266.000 270.318 L1283.000 265.935 L1300.000 261.600" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M790.000 386.000 L807.000 381.040 L824.000 376.170 L841.000 372.406 L858.000 368.322 L875.000 364.776 L892.000 360.763 L909.000 356.553 L926.000 352.657 L943.000 348.800 L960.000 344.071 L977.000 339.608 L994.000 334.639 L1011.000 329.889 L1028.000 325.092 L1045.000 319.609 L1062.000 313.895 L1079.000 308.783 L1096.000 303.076 L1113.000 297.288 L1130.000 290.986 L1147.000 285.864 L1164.000 280.222 L1181.000 274.008 L1198.000 267.728 L1215.000 260.866 L1232.000 253.525 L1249.000 246.301 L1266.000 238.407 L1283.000 230.482 L1300.000 221.965" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<path d="M790.000 386.000 L807.000 381.125 L824.000 376.159 L841.000 372.353 L858.000 368.330 L875.000 364.543 L892.000 360.559 L909.000 356.675 L926.000 353.143 L943.000 349.262 L960.000 345.384 L977.000 341.280 L994.000 337.157 L1011.000 333.232 L1028.000 329.193 L1045.000 324.606 L1062.000 319.880 L1079.000 315.467 L1096.000 310.629 L1113.000 306.327 L1130.000 301.579 L1147.000 297.123 L1164.000 292.081 L1181.000 287.485 L1198.000 282.656 L1215.000 277.645 L1232.000 273.002 L1249.000 268.471 L1266.000 263.165 L1283.000 258.779 L1300.000 254.711" stroke="#9333b8" stroke-width="2.6" fill="none" stroke-dasharray="8 5 1 5"/>
+<g transform="translate(790.000 386.000) scale(0.700)"><title>共享联合更新 · 第 0 步 · 0</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="807.000" cy="381.108" r="4" fill="transparent"><title>共享联合更新 · 第 1 步 · 0.0002764017708</title></circle>
+<circle cx="824.000" cy="376.239" r="4" fill="transparent"><title>共享联合更新 · 第 2 步 · 0.0005514601086</title></circle>
+<g transform="translate(841.000 372.514) scale(0.700)"><title>共享联合更新 · 第 3 步 · 0.0007619350456</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="858.000" cy="368.494" r="4" fill="transparent"><title>共享联合更新 · 第 4 步 · 0.0009890436127</title></circle>
+<circle cx="875.000" cy="364.686" r="4" fill="transparent"><title>共享联合更新 · 第 5 步 · 0.001204198986</title></circle>
+<g transform="translate(892.000 360.727) scale(0.700)"><title>共享联合更新 · 第 6 步 · 0.001427855026</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="909.000" cy="356.609" r="4" fill="transparent"><title>共享联合更新 · 第 7 步 · 0.001660526114</title></circle>
+<circle cx="926.000" cy="353.125" r="4" fill="transparent"><title>共享联合更新 · 第 8 步 · 0.001857357144</title></circle>
+<g transform="translate(943.000 349.210) scale(0.700)"><title>共享联合更新 · 第 9 步 · 0.002078529217</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="960.000" cy="345.326" r="4" fill="transparent"><title>共享联合更新 · 第 10 步 · 0.00229797494</title></circle>
+<circle cx="977.000" cy="341.476" r="4" fill="transparent"><title>共享联合更新 · 第 11 步 · 0.002515490991</title></circle>
+<g transform="translate(994.000 337.678) scale(0.700)"><title>共享联合更新 · 第 12 步 · 0.00273005826</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1011.000" cy="333.855" r="4" fill="transparent"><title>共享联合更新 · 第 13 步 · 0.002946053703</title></circle>
+<circle cx="1028.000" cy="329.718" r="4" fill="transparent"><title>共享联合更新 · 第 14 步 · 0.003179767694</title></circle>
+<g transform="translate(1045.000 325.374) scale(0.700)"><title>共享联合更新 · 第 15 步 · 0.003425218491</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1062.000" cy="320.968" r="4" fill="transparent"><title>共享联合更新 · 第 16 步 · 0.003674102242</title></circle>
+<circle cx="1079.000" cy="316.635" r="4" fill="transparent"><title>共享联合更新 · 第 17 步 · 0.00391894512</title></circle>
+<g transform="translate(1096.000 312.566) scale(0.700)"><title>共享联合更新 · 第 18 步 · 0.00414880739</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1113.000" cy="308.115" r="4" fill="transparent"><title>共享联合更新 · 第 19 步 · 0.004400284639</title></circle>
+<circle cx="1130.000" cy="303.553" r="4" fill="transparent"><title>共享联合更新 · 第 20 步 · 0.004658041645</title></circle>
+<g transform="translate(1147.000 299.413) scale(0.700)"><title>共享联合更新 · 第 21 步 · 0.004891939777</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1164.000" cy="294.804" r="4" fill="transparent"><title>共享联合更新 · 第 22 步 · 0.005152343535</title></circle>
+<circle cx="1181.000" cy="290.286" r="4" fill="transparent"><title>共享联合更新 · 第 23 步 · 0.005407569612</title></circle>
+<g transform="translate(1198.000 285.512) scale(0.700)"><title>共享联合更新 · 第 24 步 · 0.005677279682</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1215.000" cy="280.692" r="4" fill="transparent"><title>共享联合更新 · 第 25 步 · 0.0059496209</title></circle>
+<circle cx="1232.000" cy="275.850" r="4" fill="transparent"><title>共享联合更新 · 第 26 步 · 0.006223177065</title></circle>
+<g transform="translate(1249.000 271.581) scale(0.700)"><title>共享联合更新 · 第 27 步 · 0.006464360021</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1266.000" cy="267.187" r="4" fill="transparent"><title>共享联合更新 · 第 28 步 · 0.006712571326</title></circle>
+<circle cx="1283.000" cy="262.729" r="4" fill="transparent"><title>共享联合更新 · 第 29 步 · 0.006964456705</title></circle>
+<g transform="translate(1300.000 258.277) scale(0.700)"><title>共享联合更新 · 第 30 步 · 0.00721597321</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(790.000 386.000) scale(0.700)"><title>正向正交化 · 第 0 步 · 0</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="807.000" cy="381.108" r="4" fill="transparent"><title>正向正交化 · 第 1 步 · 0.0002764017708</title></circle>
+<circle cx="824.000" cy="376.259" r="4" fill="transparent"><title>正向正交化 · 第 2 步 · 0.0005503132782</title></circle>
+<g transform="translate(841.000 372.433) scale(0.700)"><title>正向正交化 · 第 3 步 · 0.0007665183221</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="858.000" cy="368.444" r="4" fill="transparent"><title>正向正交化 · 第 4 步 · 0.0009918740157</title></circle>
+<circle cx="875.000" cy="364.801" r="4" fill="transparent"><title>正向正交化 · 第 5 步 · 0.001197680778</title></circle>
+<g transform="translate(892.000 360.950) scale(0.700)"><title>正向正交化 · 第 6 步 · 0.001415240443</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="909.000" cy="357.051" r="4" fill="transparent"><title>正向正交化 · 第 7 步 · 0.001635557956</title></circle>
+<circle cx="926.000" cy="353.746" r="4" fill="transparent"><title>正向正交化 · 第 8 步 · 0.00182223894</title></circle>
+<g transform="translate(943.000 350.170) scale(0.700)"><title>正向正交化 · 第 9 步 · 0.002024292468</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="960.000" cy="346.306" r="4" fill="transparent"><title>正向正交化 · 第 10 步 · 0.002242576042</title></circle>
+<circle cx="977.000" cy="342.344" r="4" fill="transparent"><title>正向正交化 · 第 11 步 · 0.002466447158</title></circle>
+<g transform="translate(994.000 338.530) scale(0.700)"><title>正向正交化 · 第 12 步 · 0.002681937613</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1011.000" cy="334.994" r="4" fill="transparent"><title>正向正交化 · 第 13 步 · 0.002881687789</title></circle>
+<circle cx="1028.000" cy="331.139" r="4" fill="transparent"><title>正向正交化 · 第 14 步 · 0.003099475218</title></circle>
+<g transform="translate(1045.000 327.059) scale(0.700)"><title>正向正交化 · 第 15 步 · 0.003329981244</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1062.000" cy="322.572" r="4" fill="transparent"><title>正向正交化 · 第 16 步 · 0.003583511626</title></circle>
+<circle cx="1079.000" cy="318.372" r="4" fill="transparent"><title>正向正交化 · 第 17 步 · 0.003820779966</title></circle>
+<g transform="translate(1096.000 313.681) scale(0.700)"><title>正向正交化 · 第 18 步 · 0.004085794238</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1113.000" cy="309.697" r="4" fill="transparent"><title>正向正交化 · 第 19 步 · 0.00431089225</title></circle>
+<circle cx="1130.000" cy="305.077" r="4" fill="transparent"><title>正向正交化 · 第 20 步 · 0.004571931334</title></circle>
+<g transform="translate(1147.000 301.310) scale(0.700)"><title>正向正交化 · 第 21 步 · 0.004784746731</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1164.000" cy="296.935" r="4" fill="transparent"><title>正向正交化 · 第 22 步 · 0.005031895856</title></circle>
+<circle cx="1181.000" cy="292.378" r="4" fill="transparent"><title>正向正交化 · 第 23 步 · 0.005289353441</title></circle>
+<g transform="translate(1198.000 287.946) scale(0.700)"><title>正向正交化 · 第 24 步 · 0.005539780167</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1215.000" cy="283.647" r="4" fill="transparent"><title>正向正交化 · 第 25 步 · 0.005782655704</title></circle>
+<circle cx="1232.000" cy="278.979" r="4" fill="transparent"><title>正向正交化 · 第 26 步 · 0.006046372079</title></circle>
+<g transform="translate(1249.000 274.352) scale(0.700)"><title>正向正交化 · 第 27 步 · 0.006307786376</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1266.000" cy="270.318" r="4" fill="transparent"><title>正向正交化 · 第 28 步 · 0.006535709784</title></circle>
+<circle cx="1283.000" cy="265.935" r="4" fill="transparent"><title>正向正交化 · 第 29 步 · 0.006783344562</title></circle>
+<g transform="translate(1300.000 261.600) scale(0.700)"><title>正向正交化 · 第 30 步 · 0.007028232049</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(790.000 386.000) scale(0.700)"><title>独立主干 · 第 0 步 · 0</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="807.000" cy="381.040" r="4" fill="transparent"><title>独立主干 · 第 1 步 · 0.0002802337964</title></circle>
+<circle cx="824.000" cy="376.170" r="4" fill="transparent"><title>独立主干 · 第 2 步 · 0.0005553870498</title></circle>
+<g transform="translate(841.000 372.406) scale(0.700)"><title>独立主干 · 第 3 步 · 0.0007680115346</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="858.000" cy="368.322" r="4" fill="transparent"><title>独立主干 · 第 4 步 · 0.0009987674926</title></circle>
+<circle cx="875.000" cy="364.776" r="4" fill="transparent"><title>独立主干 · 第 5 步 · 0.001199083157</title></circle>
+<g transform="translate(892.000 360.763) scale(0.700)"><title>独立主干 · 第 6 步 · 0.001425791176</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="909.000" cy="356.553" r="4" fill="transparent"><title>独立主干 · 第 7 步 · 0.001663649364</title></circle>
+<circle cx="926.000" cy="352.657" r="4" fill="transparent"><title>独立主干 · 第 8 步 · 0.001883801283</title></circle>
+<g transform="translate(943.000 348.800) scale(0.700)"><title>独立主干 · 第 9 步 · 0.002101676711</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="960.000" cy="344.071" r="4" fill="transparent"><title>独立主干 · 第 10 步 · 0.002368853245</title></circle>
+<circle cx="977.000" cy="339.608" r="4" fill="transparent"><title>独立主干 · 第 11 步 · 0.002621042417</title></circle>
+<g transform="translate(994.000 334.639) scale(0.700)"><title>独立主干 · 第 12 步 · 0.002901737453</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1011.000" cy="329.889" r="4" fill="transparent"><title>独立主干 · 第 13 步 · 0.003170116614</title></circle>
+<circle cx="1028.000" cy="325.092" r="4" fill="transparent"><title>独立主干 · 第 14 步 · 0.003441151286</title></circle>
+<g transform="translate(1045.000 319.609) scale(0.700)"><title>独立主干 · 第 15 步 · 0.003750929837</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1062.000" cy="313.895" r="4" fill="transparent"><title>独立主干 · 第 16 步 · 0.004073709349</title></circle>
+<circle cx="1079.000" cy="308.783" r="4" fill="transparent"><title>独立主干 · 第 17 步 · 0.004362567375</title></circle>
+<g transform="translate(1096.000 303.076) scale(0.700)"><title>独立主干 · 第 18 步 · 0.004684970601</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1113.000" cy="297.288" r="4" fill="transparent"><title>独立主干 · 第 19 步 · 0.005011949918</title></circle>
+<circle cx="1130.000" cy="290.986" r="4" fill="transparent"><title>独立主干 · 第 20 步 · 0.0053680337</title></circle>
+<g transform="translate(1147.000 285.864) scale(0.700)"><title>独立主干 · 第 21 步 · 0.005657411078</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1164.000" cy="280.222" r="4" fill="transparent"><title>独立主干 · 第 22 步 · 0.005976163489</title></circle>
+<circle cx="1181.000" cy="274.008" r="4" fill="transparent"><title>独立主干 · 第 23 步 · 0.006327247882</title></circle>
+<g transform="translate(1198.000 267.728) scale(0.700)"><title>独立主干 · 第 24 步 · 0.006682036949</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1215.000" cy="260.866" r="4" fill="transparent"><title>独立主干 · 第 25 步 · 0.007069726052</title></circle>
+<circle cx="1232.000" cy="253.525" r="4" fill="transparent"><title>独立主干 · 第 26 步 · 0.007484488444</title></circle>
+<g transform="translate(1249.000 246.301) scale(0.700)"><title>独立主干 · 第 27 步 · 0.007892626314</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1266.000" cy="238.407" r="4" fill="transparent"><title>独立主干 · 第 28 步 · 0.008338571092</title></circle>
+<circle cx="1283.000" cy="230.482" r="4" fill="transparent"><title>独立主干 · 第 29 步 · 0.008786308902</title></circle>
+<g transform="translate(1300.000 221.965) scale(0.700)"><title>独立主干 · 第 30 步 · 0.009267503775</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(790.000 386.000) scale(0.700)"><title>反向正交化 · 第 0 步 · 0</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="807.000" cy="381.125" r="4" fill="transparent"><title>反向正交化 · 第 1 步 · 0.0002754476833</title></circle>
+<circle cx="824.000" cy="376.159" r="4" fill="transparent"><title>反向正交化 · 第 2 步 · 0.0005559825854</title></circle>
+<g transform="translate(841.000 372.353) scale(0.700)"><title>反向正交化 · 第 3 步 · 0.000771008792</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="858.000" cy="368.330" r="4" fill="transparent"><title>反向正交化 · 第 4 步 · 0.0009983134253</title></circle>
+<circle cx="875.000" cy="364.543" r="4" fill="transparent"><title>反向正交化 · 第 5 步 · 0.001212233089</title></circle>
+<g transform="translate(892.000 360.559) scale(0.700)"><title>反向正交化 · 第 6 步 · 0.001437329449</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="909.000" cy="356.675" r="4" fill="transparent"><title>反向正交化 · 第 7 步 · 0.001656760257</title></circle>
+<circle cx="926.000" cy="353.143" r="4" fill="transparent"><title>反向正交化 · 第 8 步 · 0.00185633662</title></circle>
+<g transform="translate(943.000 349.262) scale(0.700)"><title>反向正交化 · 第 9 步 · 0.002075584213</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="960.000" cy="345.384" r="4" fill="transparent"><title>反向正交化 · 第 10 步 · 0.002294715951</title></circle>
+<circle cx="977.000" cy="341.280" r="4" fill="transparent"><title>反向正交化 · 第 11 步 · 0.002526571947</title></circle>
+<g transform="translate(994.000 337.157) scale(0.700)"><title>反向正交化 · 第 12 步 · 0.002759472867</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1011.000" cy="333.232" r="4" fill="transparent"><title>反向正交化 · 第 13 步 · 0.002981265466</title></circle>
+<circle cx="1028.000" cy="329.193" r="4" fill="transparent"><title>反向正交化 · 第 14 步 · 0.003209437762</title></circle>
+<g transform="translate(1045.000 324.606) scale(0.700)"><title>反向正交化 · 第 15 步 · 0.003468581418</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1062.000" cy="319.880" r="4" fill="transparent"><title>反向正交化 · 第 16 步 · 0.003735609374</title></circle>
+<circle cx="1079.000" cy="315.467" r="4" fill="transparent"><title>反向正交化 · 第 17 步 · 0.003984927633</title></circle>
+<g transform="translate(1096.000 310.629) scale(0.700)"><title>反向正交化 · 第 18 步 · 0.00425826472</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1113.000" cy="306.327" r="4" fill="transparent"><title>反向正交化 · 第 19 步 · 0.004501287883</title></circle>
+<circle cx="1130.000" cy="301.579" r="4" fill="transparent"><title>反向正交化 · 第 20 步 · 0.004769542363</title></circle>
+<g transform="translate(1147.000 297.123) scale(0.700)"><title>反向正交化 · 第 21 步 · 0.005021297675</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1164.000" cy="292.081" r="4" fill="transparent"><title>反向正交化 · 第 22 步 · 0.005306183061</title></circle>
+<circle cx="1181.000" cy="287.485" r="4" fill="transparent"><title>反向正交化 · 第 23 步 · 0.005565814538</title></circle>
+<g transform="translate(1198.000 282.656) scale(0.700)"><title>反向正交化 · 第 24 步 · 0.005838663248</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1215.000" cy="277.645" r="4" fill="transparent"><title>反向正交化 · 第 25 步 · 0.006121735549</title></circle>
+<circle cx="1232.000" cy="273.002" r="4" fill="transparent"><title>反向正交化 · 第 26 步 · 0.006384059282</title></circle>
+<g transform="translate(1249.000 268.471) scale(0.700)"><title>反向正交化 · 第 27 步 · 0.006640077054</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1266.000" cy="263.165" r="4" fill="transparent"><title>反向正交化 · 第 28 步 · 0.006939811849</title></circle>
+<circle cx="1283.000" cy="258.779" r="4" fill="transparent"><title>反向正交化 · 第 29 步 · 0.007187651753</title></circle>
+<g transform="translate(1300.000 254.711) scale(0.700)"><title>反向正交化 · 第 30 步 · 0.007417440007</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<path d="M715 432 h594" stroke="#E2E8EE"/>
+<text x="716.00" y="465.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">第 30 步</text>
+<g transform="translate(799.000 459.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="815.00" y="465.00" font-size="16" fill="#405883" font-weight="600" text-anchor="start">0.00721597</text>
+<g transform="translate(932.000 459.000)"><title>正向正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="948.00" y="465.00" font-size="16" fill="#007D72" font-weight="600" text-anchor="start">0.00702823</text>
+<g transform="translate(1065.000 459.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="1081.00" y="465.00" font-size="16" fill="#C45419" font-weight="600" text-anchor="start">0.0092675</text>
+<g transform="translate(1198.000 459.000)"><title>反向正交化</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<text x="1214.00" y="465.00" font-size="16" fill="#9333b8" font-weight="600" text-anchor="start">0.00741744</text>
+<rect x="28" y="508" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="52.00" y="546.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">03</text>
+<text x="88.00" y="547.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">训练批次的误差改善量</text>
+<text x="52.00" y="576.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">同批次更新前的 MSE 减去更新后的 MSE，正值表示改善</text>
+<text x="644.00" y="546.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">刻度 × 10⁻⁴</text>
+<path d="M126 784.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="789.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">-2</text>
+<path d="M126 739.750 H636" stroke="#A0B1C3" stroke-width="1.2"/>
+<text x="110.00" y="744.75" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0</text>
+<path d="M126 695.500 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="700.50" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">2</text>
+<path d="M126 651.250 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="656.25" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">4</text>
+<path d="M126 607.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="612.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">6</text>
+<text x="126.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">0</text>
+<text x="211.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">5</text>
+<text x="296.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">10</text>
+<text x="381.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">15</text>
+<text x="466.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">20</text>
+<text x="551.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">25</text>
+<text x="636.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">30</text>
+<path d="M143.000 670.160 L160.000 672.439 L177.000 740.992 L194.000 688.046 L211.000 725.078 L228.000 712.337 L245.000 693.662 L262.000 744.350 L279.000 687.220 L296.000 709.534 L313.000 728.095 L330.000 714.427 L347.000 721.903 L364.000 669.797 L381.000 694.652 L398.000 639.441 L415.000 720.968 L432.000 667.297 L449.000 700.030 L466.000 675.379 L483.000 734.057 L500.000 657.289 L517.000 638.545 L534.000 697.679 L551.000 683.350 L568.000 709.484 L585.000 715.602 L602.000 686.295 L619.000 703.936 L636.000 695.315" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M143.000 670.160 L160.000 672.280 L177.000 740.973 L194.000 691.247 L211.000 725.490 L228.000 715.115 L245.000 696.382 L262.000 743.901 L279.000 677.762 L296.000 699.478 L313.000 710.369 L330.000 728.271 L347.000 730.175 L364.000 671.722 L381.000 700.178 L398.000 644.071 L415.000 718.358 L432.000 671.226 L449.000 710.645 L466.000 676.129 L483.000 742.129 L500.000 662.924 L517.000 640.020 L534.000 694.348 L551.000 699.487 L568.000 711.398 L585.000 727.738 L602.000 648.961 L619.000 703.525 L636.000 716.322" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M143.000 670.547 L160.000 671.241 L177.000 740.922 L194.000 697.484 L211.000 734.793 L228.000 704.004 L245.000 689.798 L262.000 743.508 L279.000 693.503 L296.000 690.833 L313.000 694.578 L330.000 720.534 L347.000 736.248 L364.000 670.459 L381.000 686.687 L398.000 664.970 L415.000 728.144 L432.000 672.148 L449.000 690.792 L466.000 646.114 L483.000 749.422 L500.000 696.414 L517.000 638.425 L534.000 684.532 L551.000 685.159 L568.000 706.865 L585.000 720.188 L602.000 660.662 L619.000 705.861 L636.000 656.570" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<path d="M143.000 659.619 L160.000 674.378 L177.000 740.995 L194.000 698.972 L211.000 725.418 L228.000 713.816 L245.000 702.093 L262.000 731.033 L279.000 670.878 L296.000 696.487 L313.000 706.839 L330.000 730.533 L347.000 725.438 L364.000 665.193 L381.000 676.162 L398.000 646.191 L415.000 728.423 L432.000 666.616 L449.000 695.886 L466.000 669.459 L483.000 733.715 L500.000 663.261 L517.000 661.340 L534.000 702.852 L551.000 699.845 L568.000 718.563 L585.000 721.223 L602.000 675.780 L619.000 726.810 L636.000 715.037" stroke="#9333b8" stroke-width="2.6" fill="none" stroke-dasharray="8 5 1 5"/>
+<circle cx="143.000" cy="670.160" r="4" fill="transparent"><title>共享联合更新 · 第 1 步 · 0.0003145308786</title></circle>
+<circle cx="160.000" cy="672.439" r="4" fill="transparent"><title>共享联合更新 · 第 2 步 · 0.0003042291536</title></circle>
+<g transform="translate(177.000 740.992) scale(0.700)"><title>共享联合更新 · 第 3 步 · -5.611358155e-06</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="194.000" cy="688.046" r="4" fill="transparent"><title>共享联合更新 · 第 4 步 · 0.0002336882537</title></circle>
+<circle cx="211.000" cy="725.078" r="4" fill="transparent"><title>共享联合更新 · 第 5 步 · 6.631247572e-05</title></circle>
+<g transform="translate(228.000 712.337) scale(0.700)"><title>共享联合更新 · 第 6 步 · 0.0001239013751</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="245.000" cy="693.662" r="4" fill="transparent"><title>共享联合更新 · 第 7 步 · 0.0002083051233</title></circle>
+<circle cx="262.000" cy="744.350" r="4" fill="transparent"><title>共享联合更新 · 第 8 步 · -2.079109812e-05</title></circle>
+<g transform="translate(279.000 687.220) scale(0.700)"><title>共享联合更新 · 第 9 步 · 0.0002374237234</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="296.000" cy="709.534" r="4" fill="transparent"><title>共享联合更新 · 第 10 步 · 0.0001365714397</title></circle>
+<circle cx="313.000" cy="728.095" r="4" fill="transparent"><title>共享联合更新 · 第 11 步 · 5.267768688e-05</title></circle>
+<g transform="translate(330.000 714.427) scale(0.700)"><title>共享联合更新 · 第 12 步 · 0.0001144520819</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="347.000" cy="721.903" r="4" fill="transparent"><title>共享联合更新 · 第 13 步 · 8.066664984e-05</title></circle>
+<circle cx="364.000" cy="669.797" r="4" fill="transparent"><title>共享联合更新 · 第 14 步 · 0.0003161697556</title></circle>
+<g transform="translate(381.000 694.652) scale(0.700)"><title>共享联合更新 · 第 15 步 · 0.0002038317399</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="398.000" cy="639.441" r="4" fill="transparent"><title>共享联合更新 · 第 16 步 · 0.0004533755341</title></circle>
+<circle cx="415.000" cy="720.968" r="4" fill="transparent"><title>共享联合更新 · 第 17 步 · 8.488992362e-05</title></circle>
+<g transform="translate(432.000 667.297) scale(0.700)"><title>共享联合更新 · 第 18 步 · 0.0003274695893</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="449.000" cy="700.030" r="4" fill="transparent"><title>共享联合更新 · 第 19 步 · 0.0001795245087</title></circle>
+<circle cx="466.000" cy="675.379" r="4" fill="transparent"><title>共享联合更新 · 第 20 步 · 0.000290942437</title></circle>
+<g transform="translate(483.000 734.057) scale(0.700)"><title>共享联合更新 · 第 21 步 · 2.573029699e-05</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="500.000" cy="657.289" r="4" fill="transparent"><title>共享联合更新 · 第 22 步 · 0.0003727035371</title></circle>
+<circle cx="517.000" cy="638.545" r="4" fill="transparent"><title>共享联合更新 · 第 23 步 · 0.0004574225225</title></circle>
+<g transform="translate(534.000 697.679) scale(0.700)"><title>共享联合更新 · 第 24 步 · 0.0001901499632</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="551.000" cy="683.350" r="4" fill="transparent"><title>共享联合更新 · 第 25 步 · 0.000254916855</title></circle>
+<circle cx="568.000" cy="709.484" r="4" fill="transparent"><title>共享联合更新 · 第 26 步 · 0.0001367976188</title></circle>
+<g transform="translate(585.000 715.602) scale(0.700)"><title>共享联合更新 · 第 27 步 · 0.0001091454115</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="602.000" cy="686.295" r="4" fill="transparent"><title>共享联合更新 · 第 28 步 · 0.0002416058109</title></circle>
+<circle cx="619.000" cy="703.936" r="4" fill="transparent"><title>共享联合更新 · 第 29 步 · 0.0001618713113</title></circle>
+<g transform="translate(636.000 695.315) scale(0.700)"><title>共享联合更新 · 第 30 步 · 0.0002008371362</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="143.000" cy="670.160" r="4" fill="transparent"><title>正向正交化 · 第 1 步 · 0.0003145308786</title></circle>
+<circle cx="160.000" cy="672.280" r="4" fill="transparent"><title>正向正交化 · 第 2 步 · 0.0003049478058</title></circle>
+<g transform="translate(177.000 740.973) scale(0.700)"><title>正向正交化 · 第 3 步 · -5.52608385e-06</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="194.000" cy="691.247" r="4" fill="transparent"><title>正向正交化 · 第 4 步 · 0.0002192223344</title></circle>
+<circle cx="211.000" cy="725.490" r="4" fill="transparent"><title>正向正交化 · 第 5 步 · 6.445067203e-05</title></circle>
+<g transform="translate(228.000 715.115) scale(0.700)"><title>正向正交化 · 第 6 步 · 0.0001113426311</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="245.000" cy="696.382" r="4" fill="transparent"><title>正向正交化 · 第 7 步 · 0.0001960116352</title></circle>
+<circle cx="262.000" cy="743.901" r="4" fill="transparent"><title>正向正交化 · 第 8 步 · -1.875945897e-05</title></circle>
+<g transform="translate(279.000 677.762) scale(0.700)"><title>正向正交化 · 第 9 步 · 0.0002801721122</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="296.000" cy="699.478" r="4" fill="transparent"><title>正向正交化 · 第 10 步 · 0.0001820197809</title></circle>
+<circle cx="313.000" cy="710.369" r="4" fill="transparent"><title>正向正交化 · 第 11 步 · 0.0001327953965</title></circle>
+<g transform="translate(330.000 728.271) scale(0.700)"><title>正向正交化 · 第 12 步 · 5.188465081e-05</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="347.000" cy="730.175" r="4" fill="transparent"><title>正向正交化 · 第 13 步 · 4.327634999e-05</title></circle>
+<circle cx="364.000" cy="671.722" r="4" fill="transparent"><title>正向正交化 · 第 14 步 · 0.0003074718964</title></circle>
+<g transform="translate(381.000 700.178) scale(0.700)"><title>正向正交化 · 第 15 步 · 0.0001788574321</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="398.000" cy="644.071" r="4" fill="transparent"><title>正向正交化 · 第 16 步 · 0.000432445924</title></circle>
+<circle cx="415.000" cy="718.358" r="4" fill="transparent"><title>正向正交化 · 第 17 步 · 9.6685382e-05</title></circle>
+<g transform="translate(432.000 671.226) scale(0.700)"><title>正向正交化 · 第 18 步 · 0.0003097128975</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="449.000" cy="710.645" r="4" fill="transparent"><title>正向正交化 · 第 19 步 · 0.0001315465175</title></circle>
+<circle cx="466.000" cy="676.129" r="4" fill="transparent"><title>正向正交化 · 第 20 步 · 0.0002875508978</title></circle>
+<g transform="translate(483.000 742.129) scale(0.700)"><title>正向正交化 · 第 21 步 · -1.075129121e-05</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="500.000" cy="662.924" r="4" fill="transparent"><title>正向正交化 · 第 22 步 · 0.0003472364357</title></circle>
+<circle cx="517.000" cy="640.020" r="4" fill="transparent"><title>正向正交化 · 第 23 步 · 0.0004507551037</title></circle>
+<g transform="translate(534.000 694.348) scale(0.700)"><title>正向正交化 · 第 24 步 · 0.0002052063089</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="551.000" cy="699.487" r="4" fill="transparent"><title>正向正交化 · 第 25 步 · 0.0001819811766</title></circle>
+<circle cx="568.000" cy="711.398" r="4" fill="transparent"><title>正向正交化 · 第 26 步 · 0.0001281463391</title></circle>
+<g transform="translate(585.000 727.738) scale(0.700)"><title>正向正交化 · 第 27 步 · 5.429246832e-05</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="602.000" cy="648.961" r="4" fill="transparent"><title>正向正交化 · 第 28 步 · 0.0004103469806</title></circle>
+<circle cx="619.000" cy="703.525" r="4" fill="transparent"><title>正向正交化 · 第 29 步 · 0.0001637281842</title></circle>
+<g transform="translate(636.000 716.322) scale(0.700)"><title>正向正交化 · 第 30 步 · 0.0001058874181</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="143.000" cy="670.547" r="4" fill="transparent"><title>独立主干 · 第 1 步 · 0.0003127799951</title></circle>
+<circle cx="160.000" cy="671.241" r="4" fill="transparent"><title>独立主干 · 第 2 步 · 0.0003096452334</title></circle>
+<g transform="translate(177.000 740.922) scale(0.700)"><title>独立主干 · 第 3 步 · -5.297219231e-06</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="194.000" cy="697.484" r="4" fill="transparent"><title>独立主干 · 第 4 步 · 0.0001910349684</title></circle>
+<circle cx="211.000" cy="734.793" r="4" fill="transparent"><title>独立主干 · 第 5 步 · 2.240234792e-05</title></circle>
+<g transform="translate(228.000 704.004) scale(0.700)"><title>独立主干 · 第 6 步 · 0.0001615640909</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="245.000" cy="689.798" r="4" fill="transparent"><title>独立主干 · 第 7 步 · 0.0002257711618</title></circle>
+<circle cx="262.000" cy="743.508" r="4" fill="transparent"><title>独立主干 · 第 8 步 · -1.698455081e-05</title></circle>
+<g transform="translate(279.000 693.503) scale(0.700)"><title>独立主干 · 第 9 步 · 0.0002090277143</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="296.000" cy="690.833" r="4" fill="transparent"><title>独立主干 · 第 10 步 · 0.0002210933257</title></circle>
+<circle cx="313.000" cy="694.578" r="4" fill="transparent"><title>独立主干 · 第 11 步 · 0.0002041666919</title></circle>
+<g transform="translate(330.000 720.534) scale(0.700)"><title>独立主干 · 第 12 步 · 8.685097021e-05</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="347.000" cy="736.248" r="4" fill="transparent"><title>独立主干 · 第 13 步 · 1.583036725e-05</title></circle>
+<circle cx="364.000" cy="670.459" r="4" fill="transparent"><title>独立主干 · 第 14 步 · 0.0003131794296</title></circle>
+<g transform="translate(381.000 686.687) scale(0.700)"><title>独立主干 · 第 15 步 · 0.0002398347307</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="398.000" cy="664.970" r="4" fill="transparent"><title>独立主干 · 第 16 步 · 0.0003379904302</title></circle>
+<circle cx="415.000" cy="728.144" r="4" fill="transparent"><title>独立主干 · 第 17 步 · 5.245754206e-05</title></circle>
+<g transform="translate(432.000 672.148) scale(0.700)"><title>独立主干 · 第 18 步 · 0.0003055451245</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="449.000" cy="690.792" r="4" fill="transparent"><title>独立主干 · 第 19 步 · 0.0002212810592</title></circle>
+<circle cx="466.000" cy="646.114" r="4" fill="transparent"><title>独立主干 · 第 20 步 · 0.0004232148572</title></circle>
+<g transform="translate(483.000 749.422) scale(0.700)"><title>独立主干 · 第 21 步 · -4.37161427e-05</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="500.000" cy="696.414" r="4" fill="transparent"><title>独立主干 · 第 22 步 · 0.0001958681473</title></circle>
+<circle cx="517.000" cy="638.425" r="4" fill="transparent"><title>独立主干 · 第 23 步 · 0.0004579647196</title></circle>
+<g transform="translate(534.000 684.532) scale(0.700)"><title>独立主干 · 第 24 步 · 0.0002495734761</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="551.000" cy="685.159" r="4" fill="transparent"><title>独立主干 · 第 25 步 · 0.0002467390716</title></circle>
+<circle cx="568.000" cy="706.865" r="4" fill="transparent"><title>独立主干 · 第 26 步 · 0.000148633001</title></circle>
+<g transform="translate(585.000 720.188) scale(0.700)"><title>独立主干 · 第 27 步 · 8.841767003e-05</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="602.000" cy="660.662" r="4" fill="transparent"><title>独立主干 · 第 28 步 · 0.0003574576921</title></circle>
+<circle cx="619.000" cy="705.861" r="4" fill="transparent"><title>独立主干 · 第 29 步 · 0.0001531705834</title></circle>
+<g transform="translate(636.000 656.570) scale(0.700)"><title>独立主干 · 第 30 步 · 0.0003759555952</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="143.000" cy="659.619" r="4" fill="transparent"><title>反向正交化 · 第 1 步 · 0.0003621749213</title></circle>
+<circle cx="160.000" cy="674.378" r="4" fill="transparent"><title>反向正交化 · 第 2 步 · 0.0002954675436</title></circle>
+<g transform="translate(177.000 740.995) scale(0.700)"><title>反向正交化 · 第 3 步 · -5.625445339e-06</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="194.000" cy="698.972" r="4" fill="transparent"><title>反向正交化 · 第 4 步 · 0.0001843056013</title></circle>
+<circle cx="211.000" cy="725.418" r="4" fill="transparent"><title>反向正交化 · 第 5 步 · 6.477542778e-05</title></circle>
+<g transform="translate(228.000 713.816) scale(0.700)"><title>反向正交化 · 第 6 步 · 0.0001172146274</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="245.000" cy="702.093" r="4" fill="transparent"><title>反向正交化 · 第 7 步 · 0.0001702017606</title></circle>
+<circle cx="262.000" cy="731.033" r="4" fill="transparent"><title>反向正交化 · 第 8 步 · 3.939874218e-05</title></circle>
+<g transform="translate(279.000 670.878) scale(0.700)"><title>反向正交化 · 第 9 步 · 0.0003112864016</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="296.000" cy="696.487" r="4" fill="transparent"><title>反向正交化 · 第 10 步 · 0.0001955382519</title></circle>
+<circle cx="313.000" cy="706.839" r="4" fill="transparent"><title>反向正交化 · 第 11 步 · 0.0001487484454</title></circle>
+<g transform="translate(330.000 730.533) scale(0.700)"><title>反向正交化 · 第 12 步 · 4.166080087e-05</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="347.000" cy="725.438" r="4" fill="transparent"><title>反向正交化 · 第 13 步 · 6.468499133e-05</title></circle>
+<circle cx="364.000" cy="665.193" r="4" fill="transparent"><title>反向正交化 · 第 14 步 · 0.0003369811947</title></circle>
+<g transform="translate(381.000 676.162) scale(0.700)"><title>反向正交化 · 第 15 步 · 0.0002874044008</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="398.000" cy="646.191" r="4" fill="transparent"><title>反向正交化 · 第 16 步 · 0.0004228667965</title></circle>
+<circle cx="415.000" cy="728.423" r="4" fill="transparent"><title>反向正交化 · 第 17 步 · 5.119341e-05</title></circle>
+<g transform="translate(432.000 666.616) scale(0.700)"><title>反向正交化 · 第 18 步 · 0.00033054965</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="449.000" cy="695.886" r="4" fill="transparent"><title>反向正交化 · 第 19 步 · 0.0001982568021</title></circle>
+<circle cx="466.000" cy="669.459" r="4" fill="transparent"><title>反向正交化 · 第 20 步 · 0.000317697818</title></circle>
+<g transform="translate(483.000 733.715) scale(0.700)"><title>反向正交化 · 第 21 步 · 2.727863081e-05</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="500.000" cy="663.261" r="4" fill="transparent"><title>反向正交化 · 第 22 步 · 0.0003457109593</title></circle>
+<circle cx="517.000" cy="661.340" r="4" fill="transparent"><title>反向正交化 · 第 23 步 · 0.0003543949922</title></circle>
+<g transform="translate(534.000 702.852) scale(0.700)"><title>反向正交化 · 第 24 步 · 0.0001667721065</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="551.000" cy="699.845" r="4" fill="transparent"><title>反向正交化 · 第 25 步 · 0.0001803624081</title></circle>
+<circle cx="568.000" cy="718.563" r="4" fill="transparent"><title>反向正交化 · 第 26 步 · 9.576069819e-05</title></circle>
+<g transform="translate(585.000 721.223) scale(0.700)"><title>反向正交化 · 第 27 步 · 8.37374666e-05</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="602.000" cy="675.780" r="4" fill="transparent"><title>反向正交化 · 第 28 步 · 0.0002891288178</title></circle>
+<circle cx="619.000" cy="726.810" r="4" fill="transparent"><title>反向正交化 · 第 29 步 · 5.848489219e-05</title></circle>
+<g transform="translate(636.000 715.037) scale(0.700)"><title>反向正交化 · 第 30 步 · 0.0001116973459</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<path d="M51 830 h594" stroke="#E2E8EE"/>
+<text x="52.00" y="863.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">第 30 步</text>
+<g transform="translate(135.000 857.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="151.00" y="863.00" font-size="16" fill="#405883" font-weight="600" text-anchor="start">0.000200837</text>
+<g transform="translate(268.000 857.000)"><title>正向正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="284.00" y="863.00" font-size="16" fill="#007D72" font-weight="600" text-anchor="start">0.000105887</text>
+<g transform="translate(401.000 857.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="417.00" y="863.00" font-size="16" fill="#C45419" font-weight="600" text-anchor="start">0.000375956</text>
+<g transform="translate(534.000 857.000)"><title>反向正交化</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<text x="550.00" y="863.00" font-size="16" fill="#9333b8" font-weight="600" text-anchor="start">0.000111697</text>
+<rect x="692" y="508" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="716.00" y="546.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">04</text>
+<text x="752.00" y="547.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">价值头的 L₂ 范数</text>
+<text x="716.00" y="576.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">合并统计价值头的权重和偏置，范数大小不直接反映预测质量</text>
+<text x="1308.00" y="546.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">刻度 × 10⁻³</text>
+<path d="M790 784.000 H1300" stroke="#A0B1C3" stroke-width="1.2"/>
+<text x="774.00" y="789.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0</text>
+<path d="M790 725.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="730.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0.5</text>
+<path d="M790 666.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="671.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1</text>
+<path d="M790 607.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="612.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.5</text>
+<text x="790.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">0</text>
+<text x="875.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">5</text>
+<text x="960.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">10</text>
+<text x="1045.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">15</text>
+<text x="1130.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">20</text>
+<text x="1215.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">25</text>
+<text x="1300.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">30</text>
+<path d="M790.000 784.000 L807.000 778.028 L824.000 773.131 L841.000 769.213 L858.000 765.088 L875.000 761.167 L892.000 757.259 L909.000 753.129 L926.000 749.515 L943.000 745.608 L960.000 741.627 L977.000 737.735 L994.000 733.848 L1011.000 730.095 L1028.000 725.999 L1045.000 721.740 L1062.000 717.187 L1079.000 712.794 L1096.000 708.146 L1113.000 703.452 L1130.000 698.609 L1147.000 694.043 L1164.000 689.288 L1181.000 684.312 L1198.000 679.329 L1215.000 674.420 L1232.000 669.593 L1249.000 664.961 L1266.000 660.328 L1283.000 655.603 L1300.000 650.705" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M790.000 784.000 L807.000 778.028 L824.000 773.131 L841.000 769.220 L858.000 765.103 L875.000 761.239 L892.000 757.440 L909.000 753.473 L926.000 750.034 L943.000 746.214 L960.000 742.269 L977.000 738.213 L994.000 734.376 L1011.000 730.808 L1028.000 726.868 L1045.000 722.755 L1062.000 718.339 L1079.000 713.935 L1096.000 709.300 L1113.000 704.677 L1130.000 699.945 L1147.000 695.714 L1164.000 691.231 L1181.000 686.572 L1198.000 681.888 L1215.000 677.311 L1232.000 672.772 L1249.000 668.482 L1266.000 663.892 L1283.000 659.196 L1300.000 654.537" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M790.000 784.000 L807.000 778.030 L824.000 773.160 L841.000 769.295 L858.000 765.303 L875.000 761.768 L892.000 757.968 L909.000 753.924 L926.000 750.498 L943.000 746.784 L960.000 742.887 L977.000 738.838 L994.000 734.768 L1011.000 730.972 L1028.000 727.002 L1045.000 722.880 L1062.000 718.626 L1079.000 714.508 L1096.000 710.264 L1113.000 705.926 L1130.000 701.495 L1147.000 697.732 L1164.000 693.838 L1181.000 689.797 L1198.000 685.615 L1215.000 681.334 L1232.000 677.036 L1249.000 672.787 L1266.000 668.451 L1283.000 664.086 L1300.000 659.639" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<path d="M790.000 784.000 L807.000 778.030 L824.000 773.150 L841.000 769.223 L858.000 765.134 L875.000 761.275 L892.000 757.450 L909.000 753.512 L926.000 749.886 L943.000 745.926 L960.000 741.814 L977.000 737.606 L994.000 733.691 L1011.000 729.761 L1028.000 725.554 L1045.000 721.259 L1062.000 716.726 L1079.000 712.370 L1096.000 707.784 L1113.000 703.220 L1130.000 698.558 L1147.000 694.134 L1164.000 689.565 L1181.000 684.835 L1198.000 680.229 L1215.000 675.659 L1232.000 671.201 L1249.000 666.956 L1266.000 662.483 L1283.000 658.224 L1300.000 653.939" stroke="#9333b8" stroke-width="2.6" fill="none" stroke-dasharray="8 5 1 5"/>
+<g transform="translate(790.000 784.000) scale(0.700)"><title>共享联合更新 · 第 0 步 · 0</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="807.000" cy="778.028" r="4" fill="transparent"><title>共享联合更新 · 第 1 步 · 5.060897404e-05</title></circle>
+<circle cx="824.000" cy="773.131" r="4" fill="transparent"><title>共享联合更新 · 第 2 步 · 9.211347554e-05</title></circle>
+<g transform="translate(841.000 769.213) scale(0.700)"><title>共享联合更新 · 第 3 步 · 0.0001253124605</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="858.000" cy="765.088" r="4" fill="transparent"><title>共享联合更新 · 第 4 步 · 0.0001602691092</title></circle>
+<circle cx="875.000" cy="761.167" r="4" fill="transparent"><title>共享联合更新 · 第 5 步 · 0.0001934994504</title></circle>
+<g transform="translate(892.000 757.259) scale(0.700)"><title>共享联合更新 · 第 6 步 · 0.0002266167679</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="909.000" cy="753.129" r="4" fill="transparent"><title>共享联合更新 · 第 7 步 · 0.0002616200223</title></circle>
+<circle cx="926.000" cy="749.515" r="4" fill="transparent"><title>共享联合更新 · 第 8 步 · 0.0002922461204</title></circle>
+<g transform="translate(943.000 745.608) scale(0.700)"><title>共享联合更新 · 第 9 步 · 0.0003253559702</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="960.000" cy="741.627" r="4" fill="transparent"><title>共享联合更新 · 第 10 步 · 0.0003590951107</title></circle>
+<circle cx="977.000" cy="737.735" r="4" fill="transparent"><title>共享联合更新 · 第 11 步 · 0.0003920728953</title></circle>
+<g transform="translate(994.000 733.848) scale(0.700)"><title>共享联合更新 · 第 12 步 · 0.0004250148727</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1011.000" cy="730.095" r="4" fill="transparent"><title>共享联合更新 · 第 13 步 · 0.0004568214018</title></circle>
+<circle cx="1028.000" cy="725.999" r="4" fill="transparent"><title>共享联合更新 · 第 14 步 · 0.0004915376284</title></circle>
+<g transform="translate(1045.000 721.740) scale(0.700)"><title>共享联合更新 · 第 15 步 · 0.0005276233447</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1062.000" cy="717.187" r="4" fill="transparent"><title>共享联合更新 · 第 16 步 · 0.0005662139693</title></circle>
+<circle cx="1079.000" cy="712.794" r="4" fill="transparent"><title>共享联合更新 · 第 17 步 · 0.0006034413078</title></circle>
+<g transform="translate(1096.000 708.146) scale(0.700)"><title>共享联合更新 · 第 18 步 · 0.0006428315508</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1113.000" cy="703.452" r="4" fill="transparent"><title>共享联合更新 · 第 19 步 · 0.0006826063434</title></circle>
+<circle cx="1130.000" cy="698.609" r="4" fill="transparent"><title>共享联合更新 · 第 20 步 · 0.0007236564052</title></circle>
+<g transform="translate(1147.000 694.043) scale(0.700)"><title>共享联合更新 · 第 21 步 · 0.000762345986</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1164.000" cy="689.288" r="4" fill="transparent"><title>共享联合更新 · 第 22 步 · 0.0008026428585</title></circle>
+<circle cx="1181.000" cy="684.312" r="4" fill="transparent"><title>共享联合更新 · 第 23 步 · 0.000844811426</title></circle>
+<g transform="translate(1198.000 679.329) scale(0.700)"><title>共享联合更新 · 第 24 步 · 0.0008870412885</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1215.000" cy="674.420" r="4" fill="transparent"><title>共享联合更新 · 第 25 步 · 0.0009286419898</title></circle>
+<circle cx="1232.000" cy="669.593" r="4" fill="transparent"><title>共享联合更新 · 第 26 步 · 0.0009695499036</title></circle>
+<g transform="translate(1249.000 664.961) scale(0.700)"><title>共享联合更新 · 第 27 步 · 0.001008802625</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1266.000" cy="660.328" r="4" fill="transparent"><title>共享联合更新 · 第 28 步 · 0.001048068649</title></circle>
+<circle cx="1283.000" cy="655.603" r="4" fill="transparent"><title>共享联合更新 · 第 29 步 · 0.001088109103</title></circle>
+<g transform="translate(1300.000 650.705) scale(0.700)"><title>共享联合更新 · 第 30 步 · 0.00112962037</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(790.000 784.000) scale(0.700)"><title>正向正交化 · 第 0 步 · 0</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="807.000" cy="778.028" r="4" fill="transparent"><title>正向正交化 · 第 1 步 · 5.060897404e-05</title></circle>
+<circle cx="824.000" cy="773.131" r="4" fill="transparent"><title>正向正交化 · 第 2 步 · 9.211347554e-05</title></circle>
+<g transform="translate(841.000 769.220) scale(0.700)"><title>正向正交化 · 第 3 步 · 0.0001252502857</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="858.000" cy="765.103" r="4" fill="transparent"><title>正向正交化 · 第 4 步 · 0.0001601424323</title></circle>
+<circle cx="875.000" cy="761.239" r="4" fill="transparent"><title>正向正交化 · 第 5 步 · 0.0001928921033</title></circle>
+<g transform="translate(892.000 757.440) scale(0.700)"><title>正向正交化 · 第 6 步 · 0.0002250821745</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="909.000" cy="753.473" r="4" fill="transparent"><title>正向正交化 · 第 7 步 · 0.0002587015233</title></circle>
+<circle cx="926.000" cy="750.034" r="4" fill="transparent"><title>正向正交化 · 第 8 步 · 0.0002878458587</title></circle>
+<g transform="translate(943.000 746.214) scale(0.700)"><title>正向正交化 · 第 9 步 · 0.000320221151</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="960.000" cy="742.269" r="4" fill="transparent"><title>正向正交化 · 第 10 步 · 0.0003536497461</title></circle>
+<circle cx="977.000" cy="738.213" r="4" fill="transparent"><title>正向正交化 · 第 11 步 · 0.0003880248103</title></circle>
+<g transform="translate(994.000 734.376) scale(0.700)"><title>正向正交化 · 第 12 步 · 0.0004205445187</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1011.000" cy="730.808" r="4" fill="transparent"><title>正向正交化 · 第 13 步 · 0.0004507827484</title></circle>
+<circle cx="1028.000" cy="726.868" r="4" fill="transparent"><title>正向正交化 · 第 14 步 · 0.0004841669419</title></circle>
+<g transform="translate(1045.000 722.755) scale(0.700)"><title>正向正交化 · 第 15 步 · 0.0005190216149</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1062.000" cy="718.339" r="4" fill="transparent"><title>正向正交化 · 第 16 步 · 0.0005564465269</title></circle>
+<circle cx="1079.000" cy="713.935" r="4" fill="transparent"><title>正向正交化 · 第 17 步 · 0.0005937710227</title></circle>
+<g transform="translate(1096.000 709.300) scale(0.700)"><title>正向正交化 · 第 18 步 · 0.0006330499216</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1113.000" cy="704.677" r="4" fill="transparent"><title>正向正交化 · 第 19 步 · 0.000672228519</title></circle>
+<circle cx="1130.000" cy="699.945" r="4" fill="transparent"><title>正向正交化 · 第 20 步 · 0.0007123274573</title></circle>
+<g transform="translate(1147.000 695.714) scale(0.700)"><title>正向正交化 · 第 21 步 · 0.0007481840958</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1164.000" cy="691.231" r="4" fill="transparent"><title>正向正交化 · 第 22 步 · 0.0007861787152</title></circle>
+<circle cx="1181.000" cy="686.572" r="4" fill="transparent"><title>正向正交化 · 第 23 步 · 0.0008256585317</title></circle>
+<g transform="translate(1198.000 681.888) scale(0.700)"><title>正向正交化 · 第 24 步 · 0.0008653567636</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1215.000" cy="677.311" r="4" fill="transparent"><title>正向正交化 · 第 25 步 · 0.0009041466417</title></circle>
+<circle cx="1232.000" cy="672.772" r="4" fill="transparent"><title>正向正交化 · 第 26 步 · 0.0009426074128</title></circle>
+<g transform="translate(1249.000 668.482) scale(0.700)"><title>正向正交化 · 第 27 步 · 0.0009789642355</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1266.000" cy="663.892" r="4" fill="transparent"><title>正向正交化 · 第 28 步 · 0.001017862957</title></circle>
+<circle cx="1283.000" cy="659.196" r="4" fill="transparent"><title>正向正交化 · 第 29 步 · 0.001057665068</title></circle>
+<g transform="translate(1300.000 654.537) scale(0.700)"><title>正向正交化 · 第 30 步 · 0.001097144396</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(790.000 784.000) scale(0.700)"><title>独立主干 · 第 0 步 · 0</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="807.000" cy="778.030" r="4" fill="transparent"><title>独立主干 · 第 1 步 · 5.059155833e-05</title></circle>
+<circle cx="824.000" cy="773.160" r="4" fill="transparent"><title>独立主干 · 第 2 步 · 9.186856583e-05</title></circle>
+<g transform="translate(841.000 769.295) scale(0.700)"><title>独立主干 · 第 3 步 · 0.0001246184711</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="858.000" cy="765.303" r="4" fill="transparent"><title>独立主干 · 第 4 步 · 0.0001584462132</title></circle>
+<circle cx="875.000" cy="761.768" r="4" fill="transparent"><title>独立主干 · 第 5 步 · 0.0001884101059</title></circle>
+<g transform="translate(892.000 757.968) scale(0.700)"><title>独立主干 · 第 6 步 · 0.0002206101245</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="909.000" cy="753.924" r="4" fill="transparent"><title>独立主干 · 第 7 步 · 0.0002548855127</title></circle>
+<circle cx="926.000" cy="750.498" r="4" fill="transparent"><title>独立主干 · 第 8 步 · 0.0002839194116</title></circle>
+<g transform="translate(943.000 746.784) scale(0.700)"><title>独立主干 · 第 9 步 · 0.0003153916107</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="960.000" cy="742.887" r="4" fill="transparent"><title>独立主干 · 第 10 步 · 0.0003484120539</title></circle>
+<circle cx="977.000" cy="738.838" r="4" fill="transparent"><title>独立主干 · 第 11 步 · 0.0003827289039</title></circle>
+<g transform="translate(994.000 734.768) scale(0.700)"><title>独立主干 · 第 12 步 · 0.000417219972</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1011.000" cy="730.972" r="4" fill="transparent"><title>独立主干 · 第 13 步 · 0.0004493888448</title></circle>
+<circle cx="1028.000" cy="727.002" r="4" fill="transparent"><title>独立主干 · 第 14 步 · 0.0004830347406</title></circle>
+<g transform="translate(1045.000 722.880) scale(0.700)"><title>独立主干 · 第 15 步 · 0.000517963189</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1062.000" cy="718.626" r="4" fill="transparent"><title>独立主干 · 第 16 步 · 0.0005540182359</title></circle>
+<circle cx="1079.000" cy="714.508" r="4" fill="transparent"><title>独立主干 · 第 17 步 · 0.0005889165171</title></circle>
+<g transform="translate(1096.000 710.264) scale(0.700)"><title>独立主干 · 第 18 步 · 0.0006248821385</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1113.000" cy="705.926" r="4" fill="transparent"><title>独立主干 · 第 19 步 · 0.0006616399994</title></circle>
+<circle cx="1130.000" cy="701.495" r="4" fill="transparent"><title>独立主干 · 第 20 步 · 0.0006991940233</title></circle>
+<g transform="translate(1147.000 697.732) scale(0.700)"><title>独立主干 · 第 21 步 · 0.0007310812603</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1164.000" cy="693.838" r="4" fill="transparent"><title>独立主干 · 第 22 步 · 0.0007640825003</title></circle>
+<circle cx="1181.000" cy="689.797" r="4" fill="transparent"><title>独立主干 · 第 23 步 · 0.0007983270847</title></circle>
+<g transform="translate(1198.000 685.615) scale(0.700)"><title>独立主干 · 第 24 步 · 0.0008337678928</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1215.000" cy="681.334" r="4" fill="transparent"><title>独立主干 · 第 25 步 · 0.0008700510653</title></circle>
+<circle cx="1232.000" cy="677.036" r="4" fill="transparent"><title>独立主干 · 第 26 步 · 0.0009064761595</title></circle>
+<g transform="translate(1249.000 672.787) scale(0.700)"><title>独立主干 · 第 27 步 · 0.0009424853054</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1266.000" cy="668.451" r="4" fill="transparent"><title>独立主干 · 第 28 步 · 0.0009792310389</title></circle>
+<circle cx="1283.000" cy="664.086" r="4" fill="transparent"><title>独立主干 · 第 29 步 · 0.001016221912</title></circle>
+<g transform="translate(1300.000 659.639) scale(0.700)"><title>独立主干 · 第 30 步 · 0.00105390798</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(790.000 784.000) scale(0.700)"><title>反向正交化 · 第 0 步 · 0</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="807.000" cy="778.030" r="4" fill="transparent"><title>反向正交化 · 第 1 步 · 5.058987074e-05</title></circle>
+<circle cx="824.000" cy="773.150" r="4" fill="transparent"><title>反向正交化 · 第 2 步 · 9.19498267e-05</title></circle>
+<g transform="translate(841.000 769.223) scale(0.700)"><title>反向正交化 · 第 3 步 · 0.0001252285385</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="858.000" cy="765.134" r="4" fill="transparent"><title>反向正交化 · 第 4 步 · 0.0001598839305</title></circle>
+<circle cx="875.000" cy="761.275" r="4" fill="transparent"><title>反向正交化 · 第 5 步 · 0.000192588064</title></circle>
+<g transform="translate(892.000 757.450) scale(0.700)"><title>反向正交化 · 第 6 步 · 0.0002250032491</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="909.000" cy="753.512" r="4" fill="transparent"><title>反向正交化 · 第 7 步 · 0.0002583747614</title></circle>
+<circle cx="926.000" cy="749.886" r="4" fill="transparent"><title>反向正交化 · 第 8 步 · 0.0002891020318</title></circle>
+<g transform="translate(943.000 745.926) scale(0.700)"><title>反向正交化 · 第 9 步 · 0.000322661164</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="960.000" cy="741.814" r="4" fill="transparent"><title>反向正交化 · 第 10 步 · 0.0003575078733</title></circle>
+<circle cx="977.000" cy="737.606" r="4" fill="transparent"><title>反向正交化 · 第 11 步 · 0.0003931677673</title></circle>
+<g transform="translate(994.000 733.691) scale(0.700)"><title>反向正交化 · 第 12 步 · 0.0004263489122</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1011.000" cy="729.761" r="4" fill="transparent"><title>反向正交化 · 第 13 步 · 0.0004596508653</title></circle>
+<circle cx="1028.000" cy="725.554" r="4" fill="transparent"><title>反向正交化 · 第 14 步 · 0.0004953008658</title></circle>
+<g transform="translate(1045.000 721.259) scale(0.700)"><title>反向正交化 · 第 15 步 · 0.0005317022651</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1062.000" cy="716.726" r="4" fill="transparent"><title>反向正交化 · 第 16 步 · 0.0005701153991</title></circle>
+<circle cx="1079.000" cy="712.370" r="4" fill="transparent"><title>反向正交化 · 第 17 步 · 0.0006070332728</title></circle>
+<g transform="translate(1096.000 707.784) scale(0.700)"><title>反向正交化 · 第 18 步 · 0.0006459024145</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1113.000" cy="703.220" r="4" fill="transparent"><title>反向正交化 · 第 19 步 · 0.0006845784802</title></circle>
+<circle cx="1130.000" cy="698.558" r="4" fill="transparent"><title>反向正交化 · 第 20 步 · 0.0007240876331</title></circle>
+<g transform="translate(1147.000 694.134) scale(0.700)"><title>反向正交化 · 第 21 步 · 0.0007615779344</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1164.000" cy="689.565" r="4" fill="transparent"><title>反向正交化 · 第 22 步 · 0.0008002984606</title></circle>
+<circle cx="1181.000" cy="684.835" r="4" fill="transparent"><title>反向正交化 · 第 23 步 · 0.0008403794649</title></circle>
+<g transform="translate(1198.000 680.229) scale(0.700)"><title>反向正交化 · 第 24 步 · 0.00087941572</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1215.000" cy="675.659" r="4" fill="transparent"><title>反向正交化 · 第 25 步 · 0.0009181400203</title></circle>
+<circle cx="1232.000" cy="671.201" r="4" fill="transparent"><title>反向正交化 · 第 26 步 · 0.0009559202444</title></circle>
+<g transform="translate(1249.000 666.956) scale(0.700)"><title>反向正交化 · 第 27 步 · 0.0009918995196</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1266.000" cy="662.483" r="4" fill="transparent"><title>反向正交化 · 第 28 步 · 0.001029803778</title></circle>
+<circle cx="1283.000" cy="658.224" r="4" fill="transparent"><title>反向正交化 · 第 29 步 · 0.00106589452</title></circle>
+<g transform="translate(1300.000 653.939) scale(0.700)"><title>反向正交化 · 第 30 步 · 0.001102209376</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<path d="M715 830 h594" stroke="#E2E8EE"/>
+<text x="716.00" y="863.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">第 30 步</text>
+<g transform="translate(799.000 857.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="815.00" y="863.00" font-size="16" fill="#405883" font-weight="600" text-anchor="start">0.00112962</text>
+<g transform="translate(932.000 857.000)"><title>正向正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="948.00" y="863.00" font-size="16" fill="#007D72" font-weight="600" text-anchor="start">0.00109714</text>
+<g transform="translate(1065.000 857.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="1081.00" y="863.00" font-size="16" fill="#C45419" font-weight="600" text-anchor="start">0.00105391</text>
+<g transform="translate(1198.000 857.000)"><title>反向正交化</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<text x="1214.00" y="863.00" font-size="16" fill="#9333b8" font-weight="600" text-anchor="start">0.00110221</text>
+<rect x="28" y="906" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="52.00" y="944.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">05</text>
+<text x="88.00" y="945.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">第 18–30 步的固定集 MSE</text>
+<text x="52.00" y="974.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">图 01 后段的局部放大，纵轴独立缩放</text>
+<text x="644.00" y="944.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">刻度 × 10⁻²</text>
+<path d="M126 1182.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="1187.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.68</text>
+<path d="M126 1137.750 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="1142.75" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.69</text>
+<path d="M126 1093.500 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="1098.50" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.7</text>
+<path d="M126 1049.250 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="1054.25" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.71</text>
+<path d="M126 1005.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="1010.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.72</text>
+<text x="126.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">18</text>
+<text x="168.50" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">19</text>
+<text x="211.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">20</text>
+<text x="253.50" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">21</text>
+<text x="296.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">22</text>
+<text x="338.50" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">23</text>
+<text x="381.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">24</text>
+<text x="423.50" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">25</text>
+<text x="466.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">26</text>
+<text x="508.50" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">27</text>
+<text x="551.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">28</text>
+<text x="593.50" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">29</text>
+<text x="636.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">30</text>
+<path d="M126.000 1078.851 L168.500 1093.778 L211.000 1105.216 L253.500 1113.611 L296.000 1119.136 L338.500 1119.768 L381.000 1116.980 L423.500 1110.568 L466.000 1099.931 L508.500 1087.173 L551.000 1071.939 L593.500 1052.185 L636.000 1026.993" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M126.000 1072.471 L168.500 1087.900 L211.000 1101.002 L253.500 1109.999 L296.000 1117.398 L338.500 1121.163 L381.000 1121.252 L423.500 1118.313 L466.000 1112.785 L508.500 1104.469 L551.000 1092.093 L593.500 1076.634 L636.000 1057.243" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M126.000 1107.499 L168.500 1126.259 L211.000 1140.578 L253.500 1150.648 L296.000 1158.090 L338.500 1162.832 L381.000 1161.760 L423.500 1157.141 L466.000 1148.560 L508.500 1134.052 L551.000 1114.015 L593.500 1088.348 L636.000 1053.013" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<path d="M126.000 1084.993 L168.500 1098.606 L211.000 1108.931 L253.500 1116.265 L296.000 1120.642 L338.500 1120.639 L381.000 1117.057 L423.500 1111.094 L466.000 1101.939 L508.500 1091.484 L551.000 1076.187 L593.500 1059.123 L636.000 1037.052" stroke="#9333b8" stroke-width="2.6" fill="none" stroke-dasharray="8 5 1 5"/>
+<g transform="translate(126.000 1078.851) scale(0.850)"><title>共享联合更新 · 第 18 步 · 0.01703310538</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(168.500 1093.778) scale(0.850)"><title>共享联合更新 · 第 19 步 · 0.01699937183</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(211.000 1105.216) scale(0.850)"><title>共享联合更新 · 第 20 步 · 0.0169735221</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(253.500 1113.611) scale(0.850)"><title>共享联合更新 · 第 21 步 · 0.01695455116</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(296.000 1119.136) scale(0.850)"><title>共享联合更新 · 第 22 步 · 0.01694206598</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(338.500 1119.768) scale(0.850)"><title>共享联合更新 · 第 23 步 · 0.01694063829</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(381.000 1116.980) scale(0.850)"><title>共享联合更新 · 第 24 步 · 0.01694693695</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(423.500 1110.568) scale(0.850)"><title>共享联合更新 · 第 25 步 · 0.01696142761</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(466.000 1099.931) scale(0.850)"><title>共享联合更新 · 第 26 步 · 0.01698546626</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(508.500 1087.173) scale(0.850)"><title>共享联合更新 · 第 27 步 · 0.01701429731</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(551.000 1071.939) scale(0.850)"><title>共享联合更新 · 第 28 步 · 0.01704872596</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(593.500 1052.185) scale(0.850)"><title>共享联合更新 · 第 29 步 · 0.01709336747</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(636.000 1026.993) scale(0.850)"><title>共享联合更新 · 第 30 步 · 0.01715029852</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(126.000 1072.471) scale(0.850)"><title>正向正交化 · 第 18 步 · 0.01704752318</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(168.500 1087.900) scale(0.850)"><title>正向正交化 · 第 19 步 · 0.01701265528</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(211.000 1101.002) scale(0.850)"><title>正向正交化 · 第 20 步 · 0.01698304734</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(253.500 1109.999) scale(0.850)"><title>正向正交化 · 第 21 步 · 0.01696271475</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(296.000 1117.398) scale(0.850)"><title>正向正交化 · 第 22 步 · 0.01694599382</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(338.500 1121.163) scale(0.850)"><title>正向正交化 · 第 23 步 · 0.01693748521</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(381.000 1121.252) scale(0.850)"><title>正向正交化 · 第 24 步 · 0.01693728291</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(423.500 1118.313) scale(0.850)"><title>正向正交化 · 第 25 步 · 0.01694392617</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(466.000 1112.785) scale(0.850)"><title>正向正交化 · 第 26 步 · 0.01695641809</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(508.500 1104.469) scale(0.850)"><title>正向正交化 · 第 27 步 · 0.01697521074</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(551.000 1092.093) scale(0.850)"><title>正向正交化 · 第 28 步 · 0.01700317942</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(593.500 1076.634) scale(0.850)"><title>正向正交化 · 第 29 步 · 0.01703811538</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(636.000 1057.243) scale(0.850)"><title>正向正交化 · 第 30 步 · 0.01708193725</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(126.000 1107.499) scale(0.850)"><title>独立主干 · 第 18 步 · 0.0169683638</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(168.500 1126.259) scale(0.850)"><title>独立主干 · 第 19 步 · 0.01692596742</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(211.000 1140.578) scale(0.850)"><title>独立主干 · 第 20 步 · 0.01689360956</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(253.500 1150.648) scale(0.850)"><title>独立主干 · 第 21 步 · 0.01687085267</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(296.000 1158.090) scale(0.850)"><title>独立主干 · 第 22 步 · 0.01685403501</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(338.500 1162.832) scale(0.850)"><title>独立主干 · 第 23 步 · 0.01684331687</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(381.000 1161.760) scale(0.850)"><title>独立主干 · 第 24 步 · 0.01684574045</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(423.500 1157.141) scale(0.850)"><title>独立主干 · 第 25 步 · 0.01685617923</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(466.000 1148.560) scale(0.850)"><title>独立主干 · 第 26 步 · 0.01687556991</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(508.500 1134.052) scale(0.850)"><title>独立主干 · 第 27 步 · 0.01690835793</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(551.000 1114.015) scale(0.850)"><title>独立主干 · 第 28 步 · 0.01695363935</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(593.500 1088.348) scale(0.850)"><title>独立主干 · 第 29 步 · 0.01701164402</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(636.000 1053.013) scale(0.850)"><title>独立主干 · 第 30 步 · 0.01709149519</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(126.000 1084.993) scale(0.850)"><title>反向正交化 · 第 18 步 · 0.01701922461</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(168.500 1098.606) scale(0.850)"><title>反向正交化 · 第 19 步 · 0.01698846038</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(211.000 1108.931) scale(0.850)"><title>反向正交化 · 第 20 步 · 0.01696512665</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(253.500 1116.265) scale(0.850)"><title>反向正交化 · 第 21 步 · 0.01694855303</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(296.000 1120.642) scale(0.850)"><title>反向正交化 · 第 22 步 · 0.01693866231</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(338.500 1120.639) scale(0.850)"><title>反向正交化 · 第 23 步 · 0.0169386679</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(381.000 1117.057) scale(0.850)"><title>反向正交化 · 第 24 步 · 0.01694676349</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(423.500 1111.094) scale(0.850)"><title>反向正交化 · 第 25 步 · 0.0169602392</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(466.000 1101.939) scale(0.850)"><title>反向正交化 · 第 26 步 · 0.01698092874</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(508.500 1091.484) scale(0.850)"><title>反向正交化 · 第 27 步 · 0.01700455689</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(551.000 1076.187) scale(0.850)"><title>反向正交化 · 第 28 步 · 0.01703912433</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(593.500 1059.123) scale(0.850)"><title>反向正交化 · 第 29 步 · 0.01707768751</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<g transform="translate(636.000 1037.052) scale(0.850)"><title>反向正交化 · 第 30 步 · 0.01712756546</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<path d="M51 1228 h594" stroke="#E2E8EE"/>
+<text x="52.00" y="1261.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">最低点</text>
+<g transform="translate(135.000 1255.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="151.00" y="1261.00" font-size="16" fill="#405883" font-weight="600" text-anchor="start">第 23 步</text>
+<g transform="translate(268.000 1255.000)"><title>正向正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="284.00" y="1261.00" font-size="16" fill="#007D72" font-weight="600" text-anchor="start">第 24 步</text>
+<g transform="translate(401.000 1255.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="417.00" y="1261.00" font-size="16" fill="#C45419" font-weight="600" text-anchor="start">第 23 步</text>
+<g transform="translate(534.000 1255.000)"><title>反向正交化</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<text x="550.00" y="1261.00" font-size="16" fill="#9333b8" font-weight="600" text-anchor="start">第 22 步</text>
+<rect x="692" y="906" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="716.00" y="944.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">06</text>
+<text x="752.00" y="945.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">标准化正负样本预测差</text>
+<text x="716.00" y="974.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">正负预测差除以全部有效 token 的 V 标准差，初始值未定义</text>
+<text x="1308.00" y="944.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end"></text>
+<path d="M790 1182.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="1187.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0.45</text>
+<path d="M790 1137.750 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="1142.75" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0.475</text>
+<path d="M790 1093.500 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="1098.50" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0.5</text>
+<path d="M790 1049.250 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="1054.25" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0.525</text>
+<path d="M790 1005.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="1010.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0.55</text>
+<text x="790.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">0</text>
+<text x="875.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">5</text>
+<text x="960.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">10</text>
+<text x="1045.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">15</text>
+<text x="1130.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">20</text>
+<text x="1215.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">25</text>
+<text x="1300.00" y="1211.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">30</text>
+<path d="M807.000 1148.340 L824.000 1138.725 L841.000 1135.809 L858.000 1143.078 L875.000 1149.966 L892.000 1148.410 L909.000 1152.288 L926.000 1156.600 L943.000 1158.826 L960.000 1161.264 L977.000 1162.942 L994.000 1163.671 L1011.000 1162.972 L1028.000 1161.240 L1045.000 1160.200 L1062.000 1161.710 L1079.000 1162.344 L1096.000 1168.351 L1113.000 1170.179 L1130.000 1172.036 L1147.000 1174.265 L1164.000 1173.362 L1181.000 1175.472 L1198.000 1175.792 L1215.000 1175.065 L1232.000 1172.648 L1249.000 1173.535 L1266.000 1173.286 L1283.000 1173.491 L1300.000 1175.280" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M807.000 1148.340 L824.000 1139.924 L841.000 1130.680 L858.000 1140.799 L875.000 1152.450 L892.000 1148.244 L909.000 1154.252 L926.000 1158.191 L943.000 1165.876 L960.000 1168.623 L977.000 1171.761 L994.000 1173.345 L1011.000 1173.771 L1028.000 1174.670 L1045.000 1174.965 L1062.000 1173.465 L1079.000 1175.581 L1096.000 1174.076 L1113.000 1179.526 L1130.000 1179.084 L1147.000 1181.900 L1164.000 1180.627 L1181.000 1179.285 L1198.000 1179.744 L1215.000 1180.442 L1232.000 1177.346 L1249.000 1172.742 L1266.000 1175.462 L1283.000 1176.074 L1300.000 1176.889" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M807.000 1139.432 L824.000 1137.987 L841.000 1131.780 L858.000 1124.618 L875.000 1129.254 L892.000 1125.741 L909.000 1126.400 L926.000 1117.006 L943.000 1120.051 L960.000 1110.659 L977.000 1112.832 L994.000 1106.540 L1011.000 1100.497 L1028.000 1097.111 L1045.000 1089.267 L1062.000 1082.961 L1079.000 1082.161 L1096.000 1078.342 L1113.000 1075.451 L1130.000 1071.074 L1147.000 1068.591 L1164.000 1063.742 L1181.000 1057.382 L1198.000 1052.206 L1215.000 1045.765 L1232.000 1036.727 L1249.000 1029.552 L1266.000 1020.483 L1283.000 1013.804 L1300.000 1005.748" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<path d="M807.000 1167.145 L824.000 1149.256 L841.000 1144.185 L858.000 1148.139 L875.000 1153.179 L892.000 1147.652 L909.000 1153.954 L926.000 1158.827 L943.000 1164.759 L960.000 1171.935 L977.000 1175.356 L994.000 1173.093 L1011.000 1174.114 L1028.000 1176.312 L1045.000 1172.881 L1062.000 1170.784 L1079.000 1169.800 L1096.000 1167.526 L1113.000 1170.255 L1130.000 1169.883 L1147.000 1169.120 L1164.000 1165.003 L1181.000 1166.482 L1198.000 1164.089 L1215.000 1160.908 L1232.000 1159.545 L1249.000 1156.705 L1266.000 1151.509 L1283.000 1151.264 L1300.000 1152.947" stroke="#9333b8" stroke-width="2.6" fill="none" stroke-dasharray="8 5 1 5"/>
+<circle cx="807.000" cy="1148.340" r="4" fill="transparent"><title>共享联合更新 · 第 1 步 · 0.4690169856</title></circle>
+<circle cx="824.000" cy="1138.725" r="4" fill="transparent"><title>共享联合更新 · 第 2 步 · 0.4744494323</title></circle>
+<g transform="translate(841.000 1135.809) scale(0.700)"><title>共享联合更新 · 第 3 步 · 0.4760967075</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="858.000" cy="1143.078" r="4" fill="transparent"><title>共享联合更新 · 第 4 步 · 0.47198977</title></circle>
+<circle cx="875.000" cy="1149.966" r="4" fill="transparent"><title>共享联合更新 · 第 5 步 · 0.4680983877</title></circle>
+<g transform="translate(892.000 1148.410) scale(0.700)"><title>共享联合更新 · 第 6 步 · 0.4689776376</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="909.000" cy="1152.288" r="4" fill="transparent"><title>共享联合更新 · 第 7 步 · 0.4667863163</title></circle>
+<circle cx="926.000" cy="1156.600" r="4" fill="transparent"><title>共享联合更新 · 第 8 步 · 0.4643503466</title></circle>
+<g transform="translate(943.000 1158.826) scale(0.700)"><title>共享联合更新 · 第 9 步 · 0.4630926991</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="960.000" cy="1161.264" r="4" fill="transparent"><title>共享联合更新 · 第 10 步 · 0.461715223</title></circle>
+<circle cx="977.000" cy="1162.942" r="4" fill="transparent"><title>共享联合更新 · 第 11 步 · 0.4607673046</title></circle>
+<g transform="translate(994.000 1163.671) scale(0.700)"><title>共享联合更新 · 第 12 步 · 0.4603554947</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1011.000" cy="1162.972" r="4" fill="transparent"><title>共享联合更新 · 第 13 步 · 0.4607505318</title></circle>
+<circle cx="1028.000" cy="1161.240" r="4" fill="transparent"><title>共享联合更新 · 第 14 步 · 0.4617289633</title></circle>
+<g transform="translate(1045.000 1160.200) scale(0.700)"><title>共享联合更新 · 第 15 步 · 0.462316167</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1062.000" cy="1161.710" r="4" fill="transparent"><title>共享联合更新 · 第 16 步 · 0.4614633386</title></circle>
+<circle cx="1079.000" cy="1162.344" r="4" fill="transparent"><title>共享联合更新 · 第 17 步 · 0.4611050819</title></circle>
+<g transform="translate(1096.000 1168.351) scale(0.700)"><title>共享联合更新 · 第 18 步 · 0.4577115194</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1113.000" cy="1170.179" r="4" fill="transparent"><title>共享联合更新 · 第 19 步 · 0.4566786679</title></circle>
+<circle cx="1130.000" cy="1172.036" r="4" fill="transparent"><title>共享联合更新 · 第 20 步 · 0.4556291597</title></circle>
+<g transform="translate(1147.000 1174.265) scale(0.700)"><title>共享联合更新 · 第 21 步 · 0.4543702257</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1164.000" cy="1173.362" r="4" fill="transparent"><title>共享联合更新 · 第 22 步 · 0.4548800518</title></circle>
+<circle cx="1181.000" cy="1175.472" r="4" fill="transparent"><title>共享联合更新 · 第 23 步 · 0.4536879664</title></circle>
+<g transform="translate(1198.000 1175.792) scale(0.700)"><title>共享联合更新 · 第 24 步 · 0.4535071059</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1215.000" cy="1175.065" r="4" fill="transparent"><title>共享联合更新 · 第 25 步 · 0.4539181679</title></circle>
+<circle cx="1232.000" cy="1172.648" r="4" fill="transparent"><title>共享联合更新 · 第 26 步 · 0.4552834551</title></circle>
+<g transform="translate(1249.000 1173.535) scale(0.700)"><title>共享联合更新 · 第 27 步 · 0.4547823105</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="1266.000" cy="1173.286" r="4" fill="transparent"><title>共享联合更新 · 第 28 步 · 0.4549233626</title></circle>
+<circle cx="1283.000" cy="1173.491" r="4" fill="transparent"><title>共享联合更新 · 第 29 步 · 0.454807102</title></circle>
+<g transform="translate(1300.000 1175.280) scale(0.700)"><title>共享联合更新 · 第 30 步 · 0.4537965258</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<circle cx="807.000" cy="1148.340" r="4" fill="transparent"><title>正向正交化 · 第 1 步 · 0.4690169856</title></circle>
+<circle cx="824.000" cy="1139.924" r="4" fill="transparent"><title>正向正交化 · 第 2 步 · 0.4737719559</title></circle>
+<g transform="translate(841.000 1130.680) scale(0.700)"><title>正向正交化 · 第 3 步 · 0.478994173</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="858.000" cy="1140.799" r="4" fill="transparent"><title>正向正交化 · 第 4 步 · 0.4732775887</title></circle>
+<circle cx="875.000" cy="1152.450" r="4" fill="transparent"><title>正向正交化 · 第 5 步 · 0.4666947734</title></circle>
+<g transform="translate(892.000 1148.244) scale(0.700)"><title>正向正交化 · 第 6 步 · 0.4690712029</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="909.000" cy="1154.252" r="4" fill="transparent"><title>正向正交化 · 第 7 步 · 0.4656766241</title></circle>
+<circle cx="926.000" cy="1158.191" r="4" fill="transparent"><title>正向正交化 · 第 8 步 · 0.4634512579</title></circle>
+<g transform="translate(943.000 1165.876) scale(0.700)"><title>正向正交化 · 第 9 步 · 0.4591097522</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="960.000" cy="1168.623" r="4" fill="transparent"><title>正向正交化 · 第 10 步 · 0.4575573699</title></circle>
+<circle cx="977.000" cy="1171.761" r="4" fill="transparent"><title>正向正交化 · 第 11 步 · 0.4557845887</title></circle>
+<g transform="translate(994.000 1173.345) scale(0.700)"><title>正向正交化 · 第 12 步 · 0.4548900177</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1011.000" cy="1173.771" r="4" fill="transparent"><title>正向正交化 · 第 13 步 · 0.4546489134</title></circle>
+<circle cx="1028.000" cy="1174.670" r="4" fill="transparent"><title>正向正交化 · 第 14 步 · 0.4541412892</title></circle>
+<g transform="translate(1045.000 1174.965) scale(0.700)"><title>正向正交化 · 第 15 步 · 0.4539746096</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1062.000" cy="1173.465" r="4" fill="transparent"><title>正向正交化 · 第 16 步 · 0.4548219784</title></circle>
+<circle cx="1079.000" cy="1175.581" r="4" fill="transparent"><title>正向正交化 · 第 17 步 · 0.453626558</title></circle>
+<g transform="translate(1096.000 1174.076) scale(0.700)"><title>正向正交化 · 第 18 步 · 0.4544768264</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1113.000" cy="1179.526" r="4" fill="transparent"><title>正向正交化 · 第 19 步 · 0.4513975844</title></circle>
+<circle cx="1130.000" cy="1179.084" r="4" fill="transparent"><title>正向正交化 · 第 20 步 · 0.4516474776</title></circle>
+<g transform="translate(1147.000 1181.900) scale(0.700)"><title>正向正交化 · 第 21 步 · 0.4500563937</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1164.000" cy="1180.627" r="4" fill="transparent"><title>正向正交化 · 第 22 步 · 0.4507757539</title></circle>
+<circle cx="1181.000" cy="1179.285" r="4" fill="transparent"><title>正向正交化 · 第 23 步 · 0.4515341801</title></circle>
+<g transform="translate(1198.000 1179.744) scale(0.700)"><title>正向正交化 · 第 24 步 · 0.4512744036</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1215.000" cy="1180.442" r="4" fill="transparent"><title>正向正交化 · 第 25 步 · 0.450880024</title></circle>
+<circle cx="1232.000" cy="1177.346" r="4" fill="transparent"><title>正向正交化 · 第 26 步 · 0.452629102</title></circle>
+<g transform="translate(1249.000 1172.742) scale(0.700)"><title>正向正交化 · 第 27 步 · 0.4552305197</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="1266.000" cy="1175.462" r="4" fill="transparent"><title>正向正交化 · 第 28 步 · 0.4536940533</title></circle>
+<circle cx="1283.000" cy="1176.074" r="4" fill="transparent"><title>正向正交化 · 第 29 步 · 0.4533481104</title></circle>
+<g transform="translate(1300.000 1176.889) scale(0.700)"><title>正向正交化 · 第 30 步 · 0.4528877799</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<circle cx="807.000" cy="1139.432" r="4" fill="transparent"><title>独立主干 · 第 1 步 · 0.4740496687</title></circle>
+<circle cx="824.000" cy="1137.987" r="4" fill="transparent"><title>独立主干 · 第 2 步 · 0.4748662655</title></circle>
+<g transform="translate(841.000 1131.780) scale(0.700)"><title>独立主干 · 第 3 步 · 0.4783727618</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="858.000" cy="1124.618" r="4" fill="transparent"><title>独立主干 · 第 4 步 · 0.4824192448</title></circle>
+<circle cx="875.000" cy="1129.254" r="4" fill="transparent"><title>独立主干 · 第 5 步 · 0.4798002548</title></circle>
+<g transform="translate(892.000 1125.741) scale(0.700)"><title>独立主干 · 第 6 步 · 0.481784768</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="909.000" cy="1126.400" r="4" fill="transparent"><title>独立主干 · 第 7 步 · 0.4814125033</title></circle>
+<circle cx="926.000" cy="1117.006" r="4" fill="transparent"><title>独立主干 · 第 8 步 · 0.4867196613</title></circle>
+<g transform="translate(943.000 1120.051) scale(0.700)"><title>独立主干 · 第 9 步 · 0.484999682</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="960.000" cy="1110.659" r="4" fill="transparent"><title>独立主干 · 第 10 步 · 0.4903058975</title></circle>
+<circle cx="977.000" cy="1112.832" r="4" fill="transparent"><title>独立主干 · 第 11 步 · 0.489077778</title></circle>
+<g transform="translate(994.000 1106.540) scale(0.700)"><title>独立主干 · 第 12 步 · 0.4926327923</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1011.000" cy="1100.497" r="4" fill="transparent"><title>独立主干 · 第 13 步 · 0.4960467622</title></circle>
+<circle cx="1028.000" cy="1097.111" r="4" fill="transparent"><title>独立主干 · 第 14 步 · 0.4979600953</title></circle>
+<g transform="translate(1045.000 1089.267) scale(0.700)"><title>独立主干 · 第 15 步 · 0.5023914412</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1062.000" cy="1082.961" r="4" fill="transparent"><title>独立主干 · 第 16 步 · 0.505954355</title></circle>
+<circle cx="1079.000" cy="1082.161" r="4" fill="transparent"><title>独立主干 · 第 17 步 · 0.5064061012</title></circle>
+<g transform="translate(1096.000 1078.342) scale(0.700)"><title>独立主干 · 第 18 步 · 0.5085637678</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1113.000" cy="1075.451" r="4" fill="transparent"><title>独立主干 · 第 19 步 · 0.5101974479</title></circle>
+<circle cx="1130.000" cy="1071.074" r="4" fill="transparent"><title>独立主干 · 第 20 步 · 0.5126701378</title></circle>
+<g transform="translate(1147.000 1068.591) scale(0.700)"><title>独立主干 · 第 21 步 · 0.5140730263</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1164.000" cy="1063.742" r="4" fill="transparent"><title>独立主干 · 第 22 步 · 0.5168121609</title></circle>
+<circle cx="1181.000" cy="1057.382" r="4" fill="transparent"><title>独立主干 · 第 23 步 · 0.5204055121</title></circle>
+<g transform="translate(1198.000 1052.206) scale(0.700)"><title>独立主干 · 第 24 步 · 0.5233300345</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1215.000" cy="1045.765" r="4" fill="transparent"><title>独立主干 · 第 25 步 · 0.5269688298</title></circle>
+<circle cx="1232.000" cy="1036.727" r="4" fill="transparent"><title>独立主干 · 第 26 步 · 0.5320751588</title></circle>
+<g transform="translate(1249.000 1029.552) scale(0.700)"><title>独立主干 · 第 27 步 · 0.53612858</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="1266.000" cy="1020.483" r="4" fill="transparent"><title>独立主干 · 第 28 步 · 0.541252346</title></circle>
+<circle cx="1283.000" cy="1013.804" r="4" fill="transparent"><title>独立主干 · 第 29 步 · 0.5450258859</title></circle>
+<g transform="translate(1300.000 1005.748) scale(0.700)"><title>独立主干 · 第 30 步 · 0.5495776409</title><circle r="2.8" fill="#C45419"/></g>
+<circle cx="807.000" cy="1167.145" r="4" fill="transparent"><title>反向正交化 · 第 1 步 · 0.4583927065</title></circle>
+<circle cx="824.000" cy="1149.256" r="4" fill="transparent"><title>反向正交化 · 第 2 步 · 0.4684996755</title></circle>
+<g transform="translate(841.000 1144.185) scale(0.700)"><title>反向正交化 · 第 3 步 · 0.4713644494</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="858.000" cy="1148.139" r="4" fill="transparent"><title>反向正交化 · 第 4 步 · 0.4691307256</title></circle>
+<circle cx="875.000" cy="1153.179" r="4" fill="transparent"><title>反向正交化 · 第 5 步 · 0.4662831346</title></circle>
+<g transform="translate(892.000 1147.652) scale(0.700)"><title>反向正交化 · 第 6 步 · 0.4694053905</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="909.000" cy="1153.954" r="4" fill="transparent"><title>反向正交化 · 第 7 步 · 0.4658453812</title></circle>
+<circle cx="926.000" cy="1158.827" r="4" fill="transparent"><title>反向正交化 · 第 8 步 · 0.4630920505</title></circle>
+<g transform="translate(943.000 1164.759) scale(0.700)"><title>反向正交化 · 第 9 步 · 0.4597407708</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="960.000" cy="1171.935" r="4" fill="transparent"><title>反向正交化 · 第 10 步 · 0.4556864205</title></circle>
+<circle cx="977.000" cy="1175.356" r="4" fill="transparent"><title>反向正交化 · 第 11 步 · 0.4537535188</title></circle>
+<g transform="translate(994.000 1173.093) scale(0.700)"><title>反向正交化 · 第 12 步 · 0.4550322322</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1011.000" cy="1174.114" r="4" fill="transparent"><title>反向正交化 · 第 13 步 · 0.4544555426</title></circle>
+<circle cx="1028.000" cy="1176.312" r="4" fill="transparent"><title>反向正交化 · 第 14 步 · 0.4532136427</title></circle>
+<g transform="translate(1045.000 1172.881) scale(0.700)"><title>反向正交化 · 第 15 步 · 0.4551520635</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1062.000" cy="1170.784" r="4" fill="transparent"><title>反向正交化 · 第 16 步 · 0.4563368672</title></circle>
+<circle cx="1079.000" cy="1169.800" r="4" fill="transparent"><title>反向正交化 · 第 17 步 · 0.4568927564</title></circle>
+<g transform="translate(1096.000 1167.526) scale(0.700)"><title>反向正交化 · 第 18 步 · 0.4581776822</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1113.000" cy="1170.255" r="4" fill="transparent"><title>反向正交化 · 第 19 步 · 0.4566354796</title></circle>
+<circle cx="1130.000" cy="1169.883" r="4" fill="transparent"><title>反向正交化 · 第 20 步 · 0.4568459112</title></circle>
+<g transform="translate(1147.000 1169.120) scale(0.700)"><title>反向正交化 · 第 21 步 · 0.4572769484</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1164.000" cy="1165.003" r="4" fill="transparent"><title>反向正交化 · 第 22 步 · 0.4596029343</title></circle>
+<circle cx="1181.000" cy="1166.482" r="4" fill="transparent"><title>反向正交化 · 第 23 步 · 0.4587673499</title></circle>
+<g transform="translate(1198.000 1164.089) scale(0.700)"><title>反向正交化 · 第 24 步 · 0.4601191376</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1215.000" cy="1160.908" r="4" fill="transparent"><title>反向正交化 · 第 25 步 · 0.461916616</title></circle>
+<circle cx="1232.000" cy="1159.545" r="4" fill="transparent"><title>反向正交化 · 第 26 步 · 0.4626865135</title></circle>
+<g transform="translate(1249.000 1156.705) scale(0.700)"><title>反向正交化 · 第 27 步 · 0.4642911598</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<circle cx="1266.000" cy="1151.509" r="4" fill="transparent"><title>反向正交化 · 第 28 步 · 0.4672267118</title></circle>
+<circle cx="1283.000" cy="1151.264" r="4" fill="transparent"><title>反向正交化 · 第 29 步 · 0.4673648937</title></circle>
+<g transform="translate(1300.000 1152.947) scale(0.700)"><title>反向正交化 · 第 30 步 · 0.4664142401</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<path d="M715 1228 h594" stroke="#E2E8EE"/>
+<text x="716.00" y="1261.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">第 30 步</text>
+<g transform="translate(799.000 1255.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="815.00" y="1261.00" font-size="16" fill="#405883" font-weight="600" text-anchor="start">0.453797</text>
+<g transform="translate(932.000 1255.000)"><title>正向正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="948.00" y="1261.00" font-size="16" fill="#007D72" font-weight="600" text-anchor="start">0.452888</text>
+<g transform="translate(1065.000 1255.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="1081.00" y="1261.00" font-size="16" fill="#C45419" font-weight="600" text-anchor="start">0.549578</text>
+<g transform="translate(1198.000 1255.000)"><title>反向正交化</title><rect x="-9" y="-9" width="18" height="18" stroke="#9333b8" stroke-width="2" fill="none"/></g>
+<text x="1214.00" y="1261.00" font-size="16" fill="#9333b8" font-weight="600" text-anchor="start">0.466414</text>
+<text x="36.00" y="1323.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">横轴为优化步数，0 表示初始状态。底行数值按图例顺序列出，均为原始单位。曲线重合时标记嵌套显示。</text>
+</svg>

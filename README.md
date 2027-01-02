@@ -215,7 +215,7 @@ uv run python -m examples.train_grpo_gsm8k algo=ppo algo.recompute_old_log_probs
 
 For the task recipe, use `stages.grpo.config.algo.recompute_old_log_probs=true`. The Qwen3.5
 GRPO and PPO scripts accept `--recompute-old-log-probs`. Keep the same setting when resuming.
-See [scoring semantics](docs/hydra_config.md#旧策略概率来源).
+See [scoring semantics](docs/hydra_config.md#旧策略概率来源) and [A800 measurements](docs/a800-old-log-probs.md).
 
 ### PPO
 
@@ -240,6 +240,8 @@ For the original shared model, including pre-switch PPO checkpoints, use
 Each round updates both roles once. Full checkpoints include the Critic.
 Rollout publication and model exports contain only the Actor.
 See [PPO training](ARCHITECTURE.md#ppotrainer) for the estimator and boundaries.
+The [two-A800 PPO experiment](docs/qwen35-4b-ppo-a800.md) includes a scheduling
+diagram, per-rank measurements and a [reproducible TP=1 run](examples/train_ppo_qwen35_4b.py).
 
 ## Architecture Highlights
 

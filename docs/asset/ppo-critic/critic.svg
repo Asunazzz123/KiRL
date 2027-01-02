@@ -1,0 +1,293 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="950" viewBox="0 0 1360 950" role="img">
+<title>PPO 前 10 步的 Critic 变化</title>
+<desc>比较共享联合更新、共享主干正交化、独立主干的固定集误差、正负样本预测差、训练批误差改善量与价值头范数。</desc>
+<style>text{font-family:Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}path{stroke-linejoin:round;stroke-linecap:round}</style>
+<rect width="1360" height="950" fill="#F2F5F8" rx="16"/>
+<text x="36.00" y="38.00" font-size="16" fill="#007D72" font-weight="600" text-anchor="start">KiRL     /     PPO     /     优化方法对照</text>
+<text x="34.00" y="82.00" font-size="34" fill="#152D45" font-weight="700" text-anchor="start">PPO 前 10 步的 Critic 变化</text>
+<path d="M722 63 h46" stroke="#405883" stroke-width="4.5" fill="none"/>
+<g transform="translate(745.000 63.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="780.00" y="69.00" font-size="18" fill="#405883" font-weight="600" text-anchor="start">共享联合更新</text>
+<path d="M940 63 h46" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<g transform="translate(963.000 63.000)"><title>共享主干正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="998.00" y="69.00" font-size="18" fill="#007D72" font-weight="600" text-anchor="start">共享主干正交化</text>
+<path d="M1158 63 h46" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<g transform="translate(1181.000 63.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="1216.00" y="69.00" font-size="18" fill="#C45419" font-weight="600" text-anchor="start">独立主干</text>
+<rect x="28" y="110" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="52.00" y="148.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">01</text>
+<text x="88.00" y="149.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">固定集的价值预测误差</text>
+<text x="52.00" y="178.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">预测 V 与固定目标的均方误差，越低越好</text>
+<text x="644.00" y="148.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">刻度 × 10⁻²</text>
+<path d="M126 386.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="391.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.75</text>
+<path d="M126 327.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="332.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.8</text>
+<path d="M126 268.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="273.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.85</text>
+<path d="M126 209.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="214.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1.9</text>
+<text x="126.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">0</text>
+<text x="177.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">1</text>
+<text x="228.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">2</text>
+<text x="279.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">3</text>
+<text x="330.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">4</text>
+<text x="381.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">5</text>
+<text x="432.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">6</text>
+<text x="483.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">7</text>
+<text x="534.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">8</text>
+<text x="585.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">9</text>
+<text x="636.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">10</text>
+<path d="M126.000 245.982 L177.000 265.979 L228.000 284.578 L279.000 298.086 L330.000 312.793 L381.000 326.166 L432.000 339.037 L483.000 352.096 L534.000 362.617 L585.000 373.389 L636.000 383.713" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M126.000 245.982 L177.000 265.979 L228.000 284.568 L279.000 298.075 L330.000 312.780 L381.000 325.873 L432.000 338.245 L483.000 350.778 L534.000 360.850 L585.000 371.378 L636.000 381.682" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M126.000 245.982 L177.000 265.964 L228.000 284.750 L279.000 298.140 L330.000 312.747 L381.000 325.224 L432.000 338.285 L483.000 351.531 L534.000 362.030 L585.000 372.941 L636.000 383.863" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<g transform="translate(126.000 245.982)"><title>共享联合更新 · 第 0 步 · 0.01868659545</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(177.000 265.979)"><title>共享联合更新 · 第 1 步 · 0.01851712388</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(228.000 284.578)"><title>共享联合更新 · 第 2 步 · 0.01835950878</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(279.000 298.086)"><title>共享联合更新 · 第 3 步 · 0.01824503363</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(330.000 312.793)"><title>共享联合更新 · 第 4 步 · 0.01812039803</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(381.000 326.166)"><title>共享联合更新 · 第 5 步 · 0.01800706489</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(432.000 339.037)"><title>共享联合更新 · 第 6 步 · 0.01789799305</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(483.000 352.096)"><title>共享联合更新 · 第 7 步 · 0.01778732106</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(534.000 362.617)"><title>共享联合更新 · 第 8 步 · 0.01769815738</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(585.000 373.389)"><title>共享联合更新 · 第 9 步 · 0.01760687591</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(636.000 383.713)"><title>共享联合更新 · 第 10 步 · 0.0175193804</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(126.000 245.982)"><title>共享主干正交化 · 第 0 步 · 0.01868659545</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(177.000 265.979)"><title>共享主干正交化 · 第 1 步 · 0.01851712388</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(228.000 284.568)"><title>共享主干正交化 · 第 2 步 · 0.01835959738</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(279.000 298.075)"><title>共享主干正交化 · 第 3 步 · 0.01824512875</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(330.000 312.780)"><title>共享主干正交化 · 第 4 步 · 0.01812050972</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(381.000 325.873)"><title>共享主干正交化 · 第 5 步 · 0.01800954801</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(432.000 338.245)"><title>共享主干正交化 · 第 6 步 · 0.01790470037</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(483.000 350.778)"><title>共享主干正交化 · 第 7 步 · 0.01779848871</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(534.000 360.850)"><title>共享主干正交化 · 第 8 步 · 0.01771313841</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(585.000 371.378)"><title>共享主干正交化 · 第 9 步 · 0.01762391484</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(636.000 381.682)"><title>共享主干正交化 · 第 10 步 · 0.01753659696</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(126.000 245.982)"><title>独立主干 · 第 0 步 · 0.01868659545</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(177.000 265.964)"><title>独立主干 · 第 1 步 · 0.01851725398</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(228.000 284.750)"><title>独立主干 · 第 2 步 · 0.01835804851</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(279.000 298.140)"><title>独立主干 · 第 3 步 · 0.01824457887</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(330.000 312.747)"><title>独立主干 · 第 4 步 · 0.0181207852</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(381.000 325.224)"><title>独立主干 · 第 5 步 · 0.0180150549</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(432.000 338.285)"><title>独立主干 · 第 6 步 · 0.01790436648</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(483.000 351.531)"><title>独立主干 · 第 7 步 · 0.01779210634</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(534.000 362.030)"><title>独立主干 · 第 8 步 · 0.01770313896</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(585.000 372.941)"><title>独立主干 · 第 9 步 · 0.01761066991</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(636.000 383.863)"><title>独立主干 · 第 10 步 · 0.01751810824</title><circle r="2.8" fill="#C45419"/></g>
+<path d="M51 432 h594" stroke="#E2E8EE"/>
+<text x="52.00" y="465.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">第 10 步</text>
+<g transform="translate(158.000 459.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="174.00" y="465.00" font-size="17" fill="#405883" font-weight="600" text-anchor="start">0.01751938</text>
+<g transform="translate(326.000 459.000)"><title>共享主干正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="342.00" y="465.00" font-size="17" fill="#007D72" font-weight="600" text-anchor="start">0.0175366</text>
+<g transform="translate(494.000 459.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="510.00" y="465.00" font-size="17" fill="#C45419" font-weight="600" text-anchor="start">0.01751811</text>
+<rect x="692" y="110" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="716.00" y="148.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">02</text>
+<text x="752.00" y="149.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">固定集的正负样本预测差</text>
+<text x="716.00" y="178.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">正奖励回答的平均 V 减去零奖励回答的平均 V，按有效 token 统计</text>
+<text x="1308.00" y="148.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">刻度 × 10⁻³</text>
+<path d="M790 386.000 H1300" stroke="#A0B1C3" stroke-width="1.2"/>
+<text x="774.00" y="391.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0</text>
+<path d="M790 327.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="332.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1</text>
+<path d="M790 268.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="273.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">2</text>
+<path d="M790 209.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="214.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">3</text>
+<text x="790.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">0</text>
+<text x="841.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">1</text>
+<text x="892.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">2</text>
+<text x="943.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">3</text>
+<text x="994.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">4</text>
+<text x="1045.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">5</text>
+<text x="1096.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">6</text>
+<text x="1147.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">7</text>
+<text x="1198.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">8</text>
+<text x="1249.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">9</text>
+<text x="1300.00" y="415.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">10</text>
+<path d="M790.000 386.000 L841.000 369.692 L892.000 353.464 L943.000 341.046 L994.000 327.646 L1045.000 314.952 L1096.000 301.757 L1147.000 288.029 L1198.000 276.416 L1249.000 263.367 L1300.000 250.419" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M790.000 386.000 L841.000 369.692 L892.000 353.532 L943.000 340.775 L994.000 327.479 L1045.000 315.337 L1096.000 302.501 L1147.000 289.502 L1198.000 278.488 L1249.000 266.567 L1300.000 253.688" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M790.000 386.000 L841.000 369.466 L892.000 353.232 L943.000 340.687 L994.000 327.073 L1045.000 315.254 L1096.000 301.995 L1147.000 287.702 L1198.000 275.172 L1249.000 261.424 L1300.000 246.438" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<g transform="translate(790.000 386.000)"><title>共享联合更新 · 第 0 步 · 0</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(841.000 369.692)"><title>共享联合更新 · 第 1 步 · 0.0002764017708</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(892.000 353.464)"><title>共享联合更新 · 第 2 步 · 0.0005514601086</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(943.000 341.046)"><title>共享联合更新 · 第 3 步 · 0.0007619350456</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(994.000 327.646)"><title>共享联合更新 · 第 4 步 · 0.0009890436127</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1045.000 314.952)"><title>共享联合更新 · 第 5 步 · 0.001204198986</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1096.000 301.757)"><title>共享联合更新 · 第 6 步 · 0.001427855026</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1147.000 288.029)"><title>共享联合更新 · 第 7 步 · 0.001660526114</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1198.000 276.416)"><title>共享联合更新 · 第 8 步 · 0.001857357144</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1249.000 263.367)"><title>共享联合更新 · 第 9 步 · 0.002078529217</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1300.000 250.419)"><title>共享联合更新 · 第 10 步 · 0.00229797494</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(790.000 386.000)"><title>共享主干正交化 · 第 0 步 · 0</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(841.000 369.692)"><title>共享主干正交化 · 第 1 步 · 0.0002764017708</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(892.000 353.532)"><title>共享主干正交化 · 第 2 步 · 0.0005503132782</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(943.000 340.775)"><title>共享主干正交化 · 第 3 步 · 0.0007665183221</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(994.000 327.479)"><title>共享主干正交化 · 第 4 步 · 0.0009918740157</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1045.000 315.337)"><title>共享主干正交化 · 第 5 步 · 0.001197680778</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1096.000 302.501)"><title>共享主干正交化 · 第 6 步 · 0.001415240443</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1147.000 289.502)"><title>共享主干正交化 · 第 7 步 · 0.001635557956</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1198.000 278.488)"><title>共享主干正交化 · 第 8 步 · 0.00182223894</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1249.000 266.567)"><title>共享主干正交化 · 第 9 步 · 0.002024292468</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1300.000 253.688)"><title>共享主干正交化 · 第 10 步 · 0.002242576042</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(790.000 386.000)"><title>独立主干 · 第 0 步 · 0</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(841.000 369.466)"><title>独立主干 · 第 1 步 · 0.0002802337964</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(892.000 353.232)"><title>独立主干 · 第 2 步 · 0.0005553870498</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(943.000 340.687)"><title>独立主干 · 第 3 步 · 0.0007680115346</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(994.000 327.073)"><title>独立主干 · 第 4 步 · 0.0009987674926</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1045.000 315.254)"><title>独立主干 · 第 5 步 · 0.001199083157</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1096.000 301.995)"><title>独立主干 · 第 6 步 · 0.001423816279</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1147.000 287.702)"><title>独立主干 · 第 7 步 · 0.00166606953</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1198.000 275.172)"><title>独立主干 · 第 8 步 · 0.001878443021</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1249.000 261.424)"><title>独立主干 · 第 9 步 · 0.002111463939</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1300.000 246.438)"><title>独立主干 · 第 10 步 · 0.002365454626</title><circle r="2.8" fill="#C45419"/></g>
+<path d="M715 432 h594" stroke="#E2E8EE"/>
+<text x="716.00" y="465.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">第 10 步</text>
+<g transform="translate(822.000 459.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="838.00" y="465.00" font-size="17" fill="#405883" font-weight="600" text-anchor="start">0.002297975</text>
+<g transform="translate(990.000 459.000)"><title>共享主干正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="1006.00" y="465.00" font-size="17" fill="#007D72" font-weight="600" text-anchor="start">0.002242576</text>
+<g transform="translate(1158.000 459.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="1174.00" y="465.00" font-size="17" fill="#C45419" font-weight="600" text-anchor="start">0.002365455</text>
+<rect x="28" y="508" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="52.00" y="546.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">03</text>
+<text x="88.00" y="547.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">训练批次的误差改善量</text>
+<text x="52.00" y="576.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">同批次更新前的 MSE 减去更新后的 MSE，正值表示改善</text>
+<text x="644.00" y="546.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">刻度 × 10⁻⁴</text>
+<path d="M126 784.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="789.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">-1</text>
+<path d="M126 748.600 H636" stroke="#A0B1C3" stroke-width="1.2"/>
+<text x="110.00" y="753.60" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0</text>
+<path d="M126 713.200 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="718.20" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1</text>
+<path d="M126 677.800 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="682.80" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">2</text>
+<path d="M126 642.400 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="647.40" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">3</text>
+<path d="M126 607.000 H636" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="110.00" y="612.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">4</text>
+<text x="126.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">0</text>
+<text x="177.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">1</text>
+<text x="228.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">2</text>
+<text x="279.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">3</text>
+<text x="330.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">4</text>
+<text x="381.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">5</text>
+<text x="432.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">6</text>
+<text x="483.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">7</text>
+<text x="534.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">8</text>
+<text x="585.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">9</text>
+<text x="636.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">10</text>
+<path d="M177.000 637.256 L228.000 640.903 L279.000 750.586 L330.000 665.874 L381.000 725.125 L432.000 704.739 L483.000 674.860 L534.000 755.960 L585.000 664.552 L636.000 700.254" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M177.000 637.256 L228.000 640.648 L279.000 750.556 L330.000 670.995 L381.000 725.784 L432.000 709.185 L483.000 679.212 L534.000 755.241 L585.000 649.419 L636.000 684.165" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M177.000 637.876 L228.000 638.986 L279.000 750.475 L330.000 680.974 L381.000 740.670 L432.000 691.324 L483.000 669.344 L534.000 754.479 L585.000 675.025 L636.000 669.517" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<g transform="translate(177.000 637.256)"><title>共享联合更新 · 第 1 步 · 0.0003145308786</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(228.000 640.903)"><title>共享联合更新 · 第 2 步 · 0.0003042291536</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(279.000 750.586)"><title>共享联合更新 · 第 3 步 · -5.611358155e-06</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(330.000 665.874)"><title>共享联合更新 · 第 4 步 · 0.0002336882537</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(381.000 725.125)"><title>共享联合更新 · 第 5 步 · 6.631247572e-05</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(432.000 704.739)"><title>共享联合更新 · 第 6 步 · 0.0001239013751</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(483.000 674.860)"><title>共享联合更新 · 第 7 步 · 0.0002083051233</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(534.000 755.960)"><title>共享联合更新 · 第 8 步 · -2.079109812e-05</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(585.000 664.552)"><title>共享联合更新 · 第 9 步 · 0.0002374237234</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(636.000 700.254)"><title>共享联合更新 · 第 10 步 · 0.0001365714397</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(177.000 637.256)"><title>共享主干正交化 · 第 1 步 · 0.0003145308786</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(228.000 640.648)"><title>共享主干正交化 · 第 2 步 · 0.0003049478058</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(279.000 750.556)"><title>共享主干正交化 · 第 3 步 · -5.52608385e-06</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(330.000 670.995)"><title>共享主干正交化 · 第 4 步 · 0.0002192223344</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(381.000 725.784)"><title>共享主干正交化 · 第 5 步 · 6.445067203e-05</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(432.000 709.185)"><title>共享主干正交化 · 第 6 步 · 0.0001113426311</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(483.000 679.212)"><title>共享主干正交化 · 第 7 步 · 0.0001960116352</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(534.000 755.241)"><title>共享主干正交化 · 第 8 步 · -1.875945897e-05</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(585.000 649.419)"><title>共享主干正交化 · 第 9 步 · 0.0002801721122</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(636.000 684.165)"><title>共享主干正交化 · 第 10 步 · 0.0001820197809</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(177.000 637.876)"><title>独立主干 · 第 1 步 · 0.0003127799951</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(228.000 638.986)"><title>独立主干 · 第 2 步 · 0.0003096452334</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(279.000 750.475)"><title>独立主干 · 第 3 步 · -5.297219231e-06</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(330.000 680.974)"><title>独立主干 · 第 4 步 · 0.0001910349684</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(381.000 740.670)"><title>独立主干 · 第 5 步 · 2.240234792e-05</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(432.000 691.324)"><title>独立主干 · 第 6 步 · 0.0001617954565</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(483.000 669.344)"><title>独立主干 · 第 7 步 · 0.0002238871483</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(534.000 754.479)"><title>独立主干 · 第 8 步 · -1.660760462e-05</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(585.000 675.025)"><title>独立主干 · 第 9 步 · 0.0002078392378</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(636.000 669.517)"><title>独立主干 · 第 10 步 · 0.0002233993902</title><circle r="2.8" fill="#C45419"/></g>
+<path d="M51 830 h594" stroke="#E2E8EE"/>
+<text x="52.00" y="863.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">第 10 步</text>
+<g transform="translate(158.000 857.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="174.00" y="863.00" font-size="17" fill="#405883" font-weight="600" text-anchor="start">0.0001365714</text>
+<g transform="translate(326.000 857.000)"><title>共享主干正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="342.00" y="863.00" font-size="17" fill="#007D72" font-weight="600" text-anchor="start">0.0001820198</text>
+<g transform="translate(494.000 857.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="510.00" y="863.00" font-size="17" fill="#C45419" font-weight="600" text-anchor="start">0.0002233994</text>
+<rect x="692" y="508" width="640" height="378" rx="14" fill="#fff" stroke="#DDE5EC"/>
+<text x="716.00" y="546.00" font-size="18" fill="#007D72" font-weight="700" text-anchor="start">04</text>
+<text x="752.00" y="547.00" font-size="22" fill="#152D45" font-weight="600" text-anchor="start">价值头的 L₂ 范数</text>
+<text x="716.00" y="576.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">合并统计价值头的权重和偏置，范数大小不直接反映预测质量</text>
+<text x="1308.00" y="546.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">刻度 × 10⁻⁴</text>
+<path d="M790 784.000 H1300" stroke="#A0B1C3" stroke-width="1.2"/>
+<text x="774.00" y="789.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">0</text>
+<path d="M790 739.750 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="744.75" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">1</text>
+<path d="M790 695.500 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="700.50" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">2</text>
+<path d="M790 651.250 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="656.25" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">3</text>
+<path d="M790 607.000 H1300" stroke="#E2E8EE" stroke-width="1.2"/>
+<text x="774.00" y="612.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="end">4</text>
+<text x="790.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">0</text>
+<text x="841.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">1</text>
+<text x="892.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">2</text>
+<text x="943.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">3</text>
+<text x="994.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">4</text>
+<text x="1045.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">5</text>
+<text x="1096.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">6</text>
+<text x="1147.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">7</text>
+<text x="1198.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">8</text>
+<text x="1249.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">9</text>
+<text x="1300.00" y="813.00" font-size="15" fill="#52657B" font-weight="400" text-anchor="middle">10</text>
+<path d="M790.000 784.000 L841.000 761.606 L892.000 743.240 L943.000 728.549 L994.000 713.081 L1045.000 698.376 L1096.000 683.722 L1147.000 668.233 L1198.000 654.681 L1249.000 640.030 L1300.000 625.100" stroke="#405883" stroke-width="4.5" fill="none"/>
+<path d="M790.000 784.000 L841.000 761.606 L892.000 743.240 L943.000 728.577 L994.000 713.137 L1045.000 698.645 L1096.000 684.401 L1147.000 669.525 L1198.000 656.628 L1249.000 642.302 L1300.000 627.510" stroke="#007D72" stroke-width="3.5" fill="none" stroke-dasharray="12 6"/>
+<path d="M790.000 784.000 L841.000 761.613 L892.000 743.348 L943.000 728.856 L994.000 713.888 L1045.000 700.629 L1096.000 686.380 L1147.000 671.210 L1198.000 658.342 L1249.000 644.392 L1300.000 629.768" stroke="#C45419" stroke-width="2.8" fill="none" stroke-dasharray="3 6"/>
+<g transform="translate(790.000 784.000)"><title>共享联合更新 · 第 0 步 · 0</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(841.000 761.606)"><title>共享联合更新 · 第 1 步 · 5.060897404e-05</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(892.000 743.240)"><title>共享联合更新 · 第 2 步 · 9.211347554e-05</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(943.000 728.549)"><title>共享联合更新 · 第 3 步 · 0.0001253124605</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(994.000 713.081)"><title>共享联合更新 · 第 4 步 · 0.0001602691092</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1045.000 698.376)"><title>共享联合更新 · 第 5 步 · 0.0001934994504</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1096.000 683.722)"><title>共享联合更新 · 第 6 步 · 0.0002266167679</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1147.000 668.233)"><title>共享联合更新 · 第 7 步 · 0.0002616200223</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1198.000 654.681)"><title>共享联合更新 · 第 8 步 · 0.0002922461204</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1249.000 640.030)"><title>共享联合更新 · 第 9 步 · 0.0003253559702</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(1300.000 625.100)"><title>共享联合更新 · 第 10 步 · 0.0003590951107</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<g transform="translate(790.000 784.000)"><title>共享主干正交化 · 第 0 步 · 0</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(841.000 761.606)"><title>共享主干正交化 · 第 1 步 · 5.060897404e-05</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(892.000 743.240)"><title>共享主干正交化 · 第 2 步 · 9.211347554e-05</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(943.000 728.577)"><title>共享主干正交化 · 第 3 步 · 0.0001252502857</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(994.000 713.137)"><title>共享主干正交化 · 第 4 步 · 0.0001601424323</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1045.000 698.645)"><title>共享主干正交化 · 第 5 步 · 0.0001928921033</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1096.000 684.401)"><title>共享主干正交化 · 第 6 步 · 0.0002250821745</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1147.000 669.525)"><title>共享主干正交化 · 第 7 步 · 0.0002587015233</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1198.000 656.628)"><title>共享主干正交化 · 第 8 步 · 0.0002878458587</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1249.000 642.302)"><title>共享主干正交化 · 第 9 步 · 0.000320221151</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(1300.000 627.510)"><title>共享主干正交化 · 第 10 步 · 0.0003536497461</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<g transform="translate(790.000 784.000)"><title>独立主干 · 第 0 步 · 0</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(841.000 761.613)"><title>独立主干 · 第 1 步 · 5.059155833e-05</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(892.000 743.348)"><title>独立主干 · 第 2 步 · 9.186856583e-05</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(943.000 728.856)"><title>独立主干 · 第 3 步 · 0.0001246184711</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(994.000 713.888)"><title>独立主干 · 第 4 步 · 0.0001584462132</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1045.000 700.629)"><title>独立主干 · 第 5 步 · 0.0001884101059</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1096.000 686.380)"><title>独立主干 · 第 6 步 · 0.0002206101245</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1147.000 671.210)"><title>独立主干 · 第 7 步 · 0.0002548921351</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1198.000 658.342)"><title>独立主干 · 第 8 步 · 0.000283973345</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1249.000 644.392)"><title>独立主干 · 第 9 步 · 0.00031549912</title><circle r="2.8" fill="#C45419"/></g>
+<g transform="translate(1300.000 629.768)"><title>独立主干 · 第 10 步 · 0.0003485473527</title><circle r="2.8" fill="#C45419"/></g>
+<path d="M715 830 h594" stroke="#E2E8EE"/>
+<text x="716.00" y="863.00" font-size="16" fill="#52657B" font-weight="600" text-anchor="start">第 10 步</text>
+<g transform="translate(822.000 857.000)"><title>共享联合更新</title><circle r="6.7" stroke="#405883" stroke-width="2" fill="white"/></g>
+<text x="838.00" y="863.00" font-size="17" fill="#405883" font-weight="600" text-anchor="start">0.0003590951</text>
+<g transform="translate(990.000 857.000)"><title>共享主干正交化</title><path d="M0 -5 L5 0 L0 5 L-5 0 Z" stroke="#007D72" stroke-width="2" fill="white"/></g>
+<text x="1006.00" y="863.00" font-size="17" fill="#007D72" font-weight="600" text-anchor="start">0.0003536497</text>
+<g transform="translate(1158.000 857.000)"><title>独立主干</title><circle r="2.8" fill="#C45419"/></g>
+<text x="1174.00" y="863.00" font-size="17" fill="#C45419" font-weight="600" text-anchor="start">0.0003485474</text>
+<text x="36.00" y="925.00" font-size="16" fill="#52657B" font-weight="400" text-anchor="start">横轴为优化步数，0 表示初始状态。底行数值按图例顺序列出，均为原始单位。曲线重合时标记嵌套显示。</text>
+</svg>
