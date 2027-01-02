@@ -11,6 +11,7 @@ from torch import nn
 
 from ..datasets import RLDataCollator
 from ..engine.inference.base import GenerationConfig
+from ..ops import gae, logprob_entropy
 from ..reward import RewardController
 from ..rollout.runtime import RolloutRuntime
 from .base import ReferencePolicyCallback, RolloutData, _BaseTrainer
@@ -60,23 +61,10 @@ class PPOAlgorithm:
     @torch.no_grad()
     def compute_gae(self, token_rewards, values, response_mask):
         """V[t] predicts return before action t. Padding resets both recurrences."""
-        if token_rewards.ndim != 2 or token_rewards.shape != values.shape or values.shape != response_mask.shape:
-            raise ValueError("Token rewards, values and mask must share shape [B, T]")
-        gamma = self.config["gamma"]
-        decay = gamma * self.config["gae_lambda"]
-        mask = response_mask.bool()
-        values = values.float().masked_fill(~mask, 0)
-        advantages = torch.zeros_like(values)
-        next_value = carry = values.new_zeros(values.shape[0])
-        for t in reversed(range(values.shape[1])):
-            delta = token_rewards[:, t].float() + gamma * next_value - values[:, t]
-            carry = torch.where(mask[:, t], delta + decay * carry, 0.0)
-            advantages[:, t] = carry
-            next_value = values[:, t]
-        return advantages, advantages + values
+        return gae(token_rewards, values, response_mask, self.config["gamma"], self.config["gae_lambda"])
 
     @torch.no_grad()
-    def targets(self, rollout, ref_log_probs=None):
+    def targets(self, rollout, ref_log_probs=None, *, device=None):
         mask = rollout.response_mask.bool()
         # The generation adapter supplies nonempty right-padded completions.
         rewards = torch.zeros_like(rollout.old_log_probs, dtype=torch.float32)
@@ -85,7 +73,11 @@ class PPOAlgorithm:
             if ref_log_probs is None:
                 raise ValueError("Reference log probabilities required for KL shaping")
             rewards -= self.config["beta"] * (rollout.old_log_probs - ref_log_probs)
-        return self.compute_gae(rewards, rollout.values, mask)
+        # The rank executes GAE locally. Preserve the rollout's storage device for the frozen experience.
+        if device is None or rewards.device == device:
+            return self.compute_gae(rewards, rollout.values, mask)
+        adv, returns = self.compute_gae(rewards.to(device), rollout.values.to(device), mask.to(device))
+        return adv.to(rewards.device), returns.to(rewards.device)
 
     def compute_loss(self, log_probs, values, experience, entropy=None):
         cfg = self.config
@@ -353,7 +345,7 @@ class PPOTrainer(_BaseTrainer):
                     logits = self.reference_model(input_ids=tokens, attention_mask=mask, use_cache=False).logits
                     ref = self._action_log_probs(logits[:, width - 1 : -1], actions).cpu()
                     del logits
-            advantages, returns = self.algorithm.targets(rollout, ref)
+            advantages, returns = self.algorithm.targets(rollout, ref, device=actions.device)
             experiences.append(
                 PPOExperience(
                     prompts,
@@ -393,9 +385,7 @@ class PPOTrainer(_BaseTrainer):
         )
         with self._probe.stage("ppo.policy_forward"):
             logits, values = model(tokens, mask, width)
-            log_dist = logits.float().log_softmax(-1)
-            log_probs = log_dist.gather(-1, actions[..., None]).squeeze(-1)
-            entropy = -(log_dist.exp() * log_dist).sum(-1) if self.algo_config["entropy_coef"] else None
+            log_probs, entropy = logprob_entropy(logits, actions, with_entropy=bool(self.algo_config["entropy_coef"]))
         loss, metrics = self.algorithm.compute_loss(log_probs, values, batch, entropy)
         metrics["reward/mean"] = batch.rollout.rewards.mean()
         metrics["reward/std"] = batch.rollout.rewards.std(unbiased=False)

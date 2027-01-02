@@ -1,5 +1,7 @@
 """Load the training policy and the matching generation model from one source."""
 
+import os
+
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
 
@@ -18,6 +20,11 @@ def load_model(source, dtype):
         for name, parameter in model.named_parameters():
             if name.startswith("model.visual."):
                 parameter.requires_grad_(False)
+        backend = os.environ.get("KIRL_QWEN35_OPS", "hf")
+        if backend != "hf":
+            from ..ops import configure_qwen35_ops
+
+            configure_qwen35_ops(model, backend=backend)
     else:
         model = AutoModelForCausalLM.from_pretrained(source, dtype=dtype)
     model.config.use_cache = False

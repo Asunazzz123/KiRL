@@ -23,6 +23,7 @@ from transformers import (
 from ..datasets import BaseDataset
 from ..distributed.fsdp_config import FSDPConfig
 from ..distributed.training_backend import FSDPTrainingBackend, TrainingBackend
+from ..ops import logprob
 from ..profiler import NullProbe, Probe
 from ..reward import RewardFunc as RewardFunc
 from ..reward import RewardOutput
@@ -507,7 +508,7 @@ class _BaseTrainer(_TrainingSupport, TrainingRuntime):
     @staticmethod
     def _action_log_probs(logits, actions):
         # Both policy losses use the unfiltered model distribution, not a top-p/top-k distribution.
-        return logits.float().log_softmax(-1).gather(-1, actions[..., None]).squeeze(-1)
+        return logprob(logits, actions)
 
     def _old_action_log_probs(self, logits, actions, response_mask):
         selected = self._action_log_probs(logits, actions)
