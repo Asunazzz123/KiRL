@@ -235,6 +235,8 @@ For the original shared model, including pre-switch PPO checkpoints, use
 Each round updates both roles once. Full checkpoints include the Critic.
 Rollout publication and model exports contain only the Actor.
 See [PPO training](ARCHITECTURE.md#ppotrainer) for the estimator and boundaries.
+The [two-A800 PPO experiment](docs/qwen35-4b-ppo-a800.md) includes a scheduling
+diagram, per-rank measurements and a [reproducible TP=1 run](examples/train_ppo_qwen35_4b.py).
 
 ## Architecture Highlights
 

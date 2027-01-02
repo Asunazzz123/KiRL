@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 513" role="img">
+<title>GSM8K 第 2–20 步平均用时与阶段分解</title>
+<style>text{font:16px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;fill:#203745;font-variant-numeric:tabular-nums}.label{font-weight:600}.sub{font-size:14px;fill:#4E636F}.header{font-size:23px;font-weight:600}</style>
+<rect width="100%" height="100%" fill="#fff" rx="10"/>
+<text class="header" x="26" y="39" text-anchor="start">Qwen3.5-4B-Base · 双 A800 每步平均用时</text>
+<text class="sub" x="1050" y="38" text-anchor="end">GSM8K　/　每步 4 题 × 4 答　/　第 2–20 步</text>
+<rect x="27" y="69" width="14" height="14" rx="2" fill="#2269AD"/>
+<text class="sub" x="49" y="82" text-anchor="start">生成与调度</text>
+<rect x="202" y="69" width="14" height="14" rx="2" fill="#7DB7E4"/>
+<text class="sub" x="224" y="82" text-anchor="start">旧策略</text>
+<rect x="334" y="69" width="14" height="14" rx="2" fill="#8D77C9"/>
+<text class="sub" x="356" y="82" text-anchor="start">参考模型</text>
+<rect x="480" y="69" width="14" height="14" rx="2" fill="#CB6F2F"/>
+<text class="sub" x="502" y="82" text-anchor="start">估值与价值更新</text>
+<rect x="689" y="69" width="14" height="14" rx="2" fill="#167E71"/>
+<text class="sub" x="711" y="82" text-anchor="start">策略更新</text>
+<rect x="835" y="69" width="14" height="14" rx="2" fill="#E3B657"/>
+<text class="sub" x="857" y="82" text-anchor="start">权重发布</text>
+<rect x="974" y="69" width="14" height="14" rx="2" fill="#BBC6CC"/>
+<text class="sub" x="996" y="82" text-anchor="start">其他</text>
+<path d="M167.0,124 V458" stroke="#E1E7EB"/>
+<text class="sub" x="167.0" y="115" text-anchor="middle">0 s</text>
+<path d="M324.0,124 V458" stroke="#E1E7EB"/>
+<text class="sub" x="324.0" y="115" text-anchor="middle">2 s</text>
+<path d="M481.0,124 V458" stroke="#E1E7EB"/>
+<text class="sub" x="481.0" y="115" text-anchor="middle">4 s</text>
+<path d="M638.0,124 V458" stroke="#E1E7EB"/>
+<text class="sub" x="638.0" y="115" text-anchor="middle">6 s</text>
+<path d="M795.0,124 V458" stroke="#E1E7EB"/>
+<text class="sub" x="795.0" y="115" text-anchor="middle">8 s</text>
+<path d="M952.0,124 V458" stroke="#E1E7EB"/>
+<text class="sub" x="952.0" y="115" text-anchor="middle">10 s</text>
+<text class="label" x="26" y="159" text-anchor="start">GRPO</text>
+<text class="label" x="101" y="159" text-anchor="start">KiRL</text>
+<rect x="167.000" y="139" width="346.786" height="30" fill="#2269AD"><title>生成与调度 4.418 s</title></rect>
+<rect x="513.786" y="139" width="18.838" height="30" fill="#8D77C9"><title>参考模型 0.240 s</title></rect>
+<rect x="532.624" y="139" width="88.140" height="30" fill="#167E71"><title>策略更新 1.123 s</title></rect>
+<rect x="620.763" y="139" width="55.558" height="30" fill="#E3B657"><title>权重发布 0.708 s</title></rect>
+<rect x="676.322" y="139" width="3.833" height="30" fill="#BBC6CC"><title>其他 0.049 s</title></rect>
+<text class="label" x="1050" y="159" text-anchor="end">6.54 s</text>
+<text class="label" x="101" y="215" text-anchor="start">verl</text>
+<rect x="167.000" y="195" width="366.519" height="30" fill="#2269AD"><title>生成与调度 4.669 s</title></rect>
+<rect x="533.519" y="195" width="57.802" height="30" fill="#7DB7E4"><title>旧策略 0.736 s</title></rect>
+<rect x="591.321" y="195" width="42.387" height="30" fill="#8D77C9"><title>参考模型 0.540 s</title></rect>
+<rect x="633.708" y="195" width="124.170" height="30" fill="#167E71"><title>策略更新 1.582 s</title></rect>
+<rect x="757.878" y="195" width="66.468" height="30" fill="#E3B657"><title>权重发布 0.847 s</title></rect>
+<rect x="824.346" y="195" width="0.399" height="30" fill="#BBC6CC"><title>其他 0.005 s</title></rect>
+<text class="label" x="1050" y="215" text-anchor="end">8.38 s</text>
+<text class="label" x="101" y="271" text-anchor="start">slime</text>
+<rect x="167.000" y="251" width="247.841" height="30" fill="#2269AD"><title>生成与调度 3.157 s</title></rect>
+<rect x="414.841" y="251" width="24.577" height="30" fill="#7DB7E4"><title>旧策略 0.313 s</title></rect>
+<rect x="439.418" y="251" width="29.814" height="30" fill="#8D77C9"><title>参考模型 0.380 s</title></rect>
+<rect x="469.232" y="251" width="120.016" height="30" fill="#167E71"><title>策略更新 1.529 s</title></rect>
+<rect x="589.249" y="251" width="58.552" height="30" fill="#E3B657"><title>权重发布 0.746 s</title></rect>
+<rect x="647.800" y="251" width="27.974" height="30" fill="#BBC6CC"><title>其他 0.356 s</title></rect>
+<text class="label" x="1050" y="271" text-anchor="end">6.48 s</text>
+<text class="label" x="26" y="367" text-anchor="start">PPO</text>
+<path d="M26,314 H1054" stroke="#D6DFE4"/>
+<text class="label" x="101" y="367" text-anchor="start">KiRL</text>
+<rect x="167.000" y="347" width="341.251" height="30" fill="#2269AD"><title>生成与调度 4.347 s</title></rect>
+<rect x="508.251" y="347" width="17.946" height="30" fill="#8D77C9"><title>参考模型 0.229 s</title></rect>
+<rect x="526.197" y="347" width="19.381" height="30" fill="#CB6F2F"><title>估值与价值更新 0.247 s</title></rect>
+<rect x="545.578" y="347" width="86.752" height="30" fill="#167E71"><title>策略更新 1.105 s</title></rect>
+<rect x="632.330" y="347" width="45.229" height="30" fill="#E3B657"><title>权重发布 0.576 s</title></rect>
+<rect x="677.559" y="347" width="3.041" height="30" fill="#BBC6CC"><title>其他 0.039 s</title></rect>
+<text class="label" x="1050" y="367" text-anchor="end">6.54 s</text>
+<text class="label" x="101" y="423" text-anchor="start">verl</text>
+<rect x="167.000" y="403" width="363.474" height="30" fill="#2269AD"><title>生成与调度 4.630 s</title></rect>
+<rect x="530.474" y="403" width="54.930" height="30" fill="#7DB7E4"><title>旧策略 0.700 s</title></rect>
+<rect x="585.404" y="403" width="43.445" height="30" fill="#8D77C9"><title>参考模型 0.553 s</title></rect>
+<rect x="628.849" y="403" width="112.581" height="30" fill="#CB6F2F"><title>估值与价值更新 1.434 s</title></rect>
+<rect x="741.430" y="403" width="132.454" height="30" fill="#167E71"><title>策略更新 1.687 s</title></rect>
+<rect x="873.883" y="403" width="72.028" height="30" fill="#E3B657"><title>权重发布 0.918 s</title></rect>
+<rect x="945.911" y="403" width="2.497" height="30" fill="#BBC6CC"><title>其他 0.032 s</title></rect>
+<text class="label" x="1050" y="423" text-anchor="end">9.95 s</text>
+<text class="sub" x="26" y="487" text-anchor="start">KiRL PPO 的策略更新包含共享价值头。各框架的生成阶段包含不同的调度与评分工作。</text>
+</svg>
