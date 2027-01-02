@@ -3,6 +3,7 @@
 from contextlib import closing
 from copy import deepcopy
 from dataclasses import dataclass
+from itertools import chain
 from typing import ClassVar
 
 import torch
@@ -256,6 +257,32 @@ class PPOTrainer(_BaseTrainer):
             for name, param in params:
                 if name.startswith("actor."):
                     yield name.removeprefix("actor."), param
+
+    def _optimization_roles(self):
+        if self.algo_config["critic_backbone"] == "shared":
+            return super()._optimization_roles()
+        model = self.model
+        return model.actor.parameters(), chain(model.critic.parameters(), model.value_head.parameters())
+
+    def _clip_grad_norm(self, max_norm):
+        if self.algo_config["critic_backbone"] == "shared":
+            return super()._clip_grad_norm(max_norm)
+        # Unscale once per optimizer, then clip each role independently. FSDP2
+        # DTensors account for their shards, unlike FSDP1's local flat views.
+        self.accelerator.unscale_gradients(self.optimizer)
+        fsdp1 = self.is_fsdp_enabled and self.accelerator.state.fsdp_plugin.fsdp_version == 1
+        for role in self._optimization_roles():
+            if fsdp1 and self.model_wrapped.sharding_strategy.name != "NO_SHARD":
+                grads = [p.grad.detach() for p in role if p.grad is not None]
+                squared = torch.zeros((), device=self.accelerator.device)
+                for grad in grads:
+                    squared.add_(grad.norm(dtype=torch.float32).square().to(squared.device))
+                torch.distributed.all_reduce(squared, group=self.model_wrapped.process_group)
+                factor = (max_norm / (squared.sqrt() + 1e-6)).clamp(max=1.0)
+                for grad in grads:
+                    grad.mul_(factor.to(grad.device))
+            else:
+                torch.nn.utils.clip_grad_norm_(role, max_norm)
 
     def _save(self, output_dir, *, state_dict):
         actor = self.accelerator.unwrap_model(self.model_wrapped).actor

@@ -221,10 +221,18 @@ methods. Both inherit only `_BaseTrainer`, which supplies the native
 `TrainingRuntime` and shared support methods. The pipelines share resource
 setup, resume checks and cleanup in `pipeline/online.py`.
 
-PPO uses a causal LM with a zero-initialized scalar value head. The last prompt
-position predicts the first action and its baseline. Rollout log probabilities
-are the fixed denominator of the probability ratio. A no-grad pass captures
-the old values before any microbatch update. The final valid action receives
+PPO uses a causal LM and a zero-initialized scalar value head. By default
+(`algo.critic_backbone=independent`), KiRL copies the loaded Hugging Face
+`base_model` before sharding. The Critic has its own embeddings and decoder,
+without a second vocabulary head. The optional frozen KL reference is copied
+from the Actor alone. With `shared`, the value head reads the Actor's final
+hidden state, preserving the original parameter names and checkpoint layout.
+
+The last prompt position predicts the first action and its baseline. A no-grad
+pass captures the old values before any microbatch update. An independent Critic
+can score these values without running the Actor. PPO uses the rollout
+log probabilities for both reward shaping and the fixed
+denominator of the policy ratio. The final valid action receives
 the sequence score. With positive beta each action also receives
 `-beta * (old_log_prob - reference_log_prob)`.
 
@@ -234,10 +242,19 @@ old value. Advantage normalization applies only to the policy loss. Global
 statistics cover all valid actions in the current accumulation window across
 training ranks. Batch mode uses each local microbatch independently.
 
-The actor and value head share one optimizer and one update per round.
-The objective combines the clipped policy loss, weighted clipped value loss
-and a subtracted entropy bonus. Only the actor is published to inference.
-Full Accelerate checkpoints retain the value head for resume.
+The objective combines clipped policy loss, weighted clipped value loss and
+a subtracted entropy bonus. Independent backbones have disjoint gradient paths,
+optimizer groups and per-role gradient clipping. Shared mode uses one joint
+gradient norm. Both modes keep a single Accelerate optimizer, scheduler and
+round counter. This adopts the separate backbones from
+[slime Megatron PPO](https://github.com/THUDM/slime/blob/d07f0eb18a951beb0c6883d52d00d19fae854685/slime/ray/placement_group.py#L180-L225)
+within KiRL's existing training ranks.
+
+Only the Actor is published to inference and exported to Hugging Face.
+FSDP2 gathers Actor parameters directly. FSDP1 requires the full wrapper's
+summon context. Full Accelerate checkpoints include both roles and the
+optimizer state. Schema-2 PPO checkpoints without `critic_backbone` resume
+in `shared` mode.
 
 ### `core_algo.py`
 

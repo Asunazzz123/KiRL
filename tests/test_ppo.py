@@ -55,6 +55,34 @@ def test_ppo_backbone_initialization_and_gradient_routes(backbone):
         assert any(p.grad is not None and p.grad.count_nonzero() for p in actor.base_model.parameters())
 
 
+def test_ppo_default_separates_clip_norms_and_optimizer_state(tmp_path):
+    trainers = []
+
+    def build(**kw):
+        trainers.append(PPOTrainer(**kw))
+        return trainers[0]
+
+    train_ppo(config(tmp_path), **_inputs(), generation_backend=Backend(), trainer_factory=build)
+    trainer = trainers[0]
+    model = trainer.model
+    assert trainer.algo_config["critic_backbone"] == "independent"
+    actor = set(model.actor.parameters())
+    critic = set(model.critic.parameters()) | set(model.value_head.parameters())
+    assert set(trainer.optimizer.state) == actor | critic
+    assert all(set(g["params"]) <= actor or set(g["params"]) <= critic for g in trainer.optimizer.param_groups)
+    assert any(
+        not torch.equal(a, c)
+        for a, c in zip(model.actor.base_model.parameters(), model.critic.parameters(), strict=True)
+    )
+    trainer.optimizer.zero_grad(set_to_none=True)
+    a = next(model.actor.parameters())
+    a.grad = torch.ones_like(a)
+    model.value_head.bias.grad = torch.full_like(model.value_head.bias, 0.25)
+    trainer._clip_grad_norm(1.0)
+    assert a.grad.norm().item() == pytest.approx(1, abs=1e-5)
+    assert model.value_head.bias.grad.item() == 0.25
+
+
 def test_gae_terminal_rewards_and_padding():
     algo = PPOAlgorithm({"gamma": 0.5, "gae_lambda": 0.5})
     mask = torch.tensor([[1, 1, 1], [1, 0, 0]])

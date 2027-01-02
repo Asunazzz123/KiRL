@@ -119,6 +119,10 @@ class TrainingRuntime:
         )
         return self.accelerator.prepare_data_loader(loader)
 
+    def _optimization_roles(self):
+        """Parameter sets that share a clipping norm and optimizer group layout."""
+        return (self.model.parameters(),)
+
     def _optimizer(self):
         args = self.args
         decay = set(
@@ -128,13 +132,17 @@ class TrainingRuntime:
                 [r"bias", r"layernorm", r"rmsnorm", r"(?:^|\.)norm(?:$|\.)", r"_norm(?:$|\.)"],
             )
         )
-        groups = [
-            {
-                "params": [p for n, p in self.model.named_parameters() if p.requires_grad and (n in decay) == flag],
-                "weight_decay": args.weight_decay if flag else 0.0,
-            }
-            for flag in (True, False)
-        ]
+        decay_params = {p for n, p in self.model.named_parameters() if n in decay}
+        groups = []
+        for role in self._optimization_roles():
+            params = [p for p in role if p.requires_grad]
+            for flag in (True, False):
+                groups.append(
+                    {
+                        "params": [p for p in params if (p in decay_params) == flag],
+                        "weight_decay": args.weight_decay if flag else 0.0,
+                    }
+                )
         if self.optimizer_spec:
             cls, kwargs = self.optimizer_spec
             return cls(groups, **kwargs)
@@ -153,7 +161,23 @@ class TrainingRuntime:
     def _prepare(self):
         args, acc = self.args, self.accelerator
         if self.is_fsdp_enabled and acc.state.fsdp_plugin.fsdp_version == 2:
-            self.model_wrapped, self.optimizer = acc.prepare(self.model, self._optimizer())
+            from torch.distributed.tensor import DTensor
+
+            optimizer = self._optimizer()
+            # KiRL has already sharded the model. Accelerate remaps parameters by
+            # local storage address, which is zero for *both* empty value-head shards.
+            empty = {
+                p: n for n, p in self.model.named_parameters() if isinstance(p, DTensor) and p.to_local().numel() == 0
+            }
+            slots = [
+                (i, j, empty[p])
+                for i, g in enumerate(optimizer.param_groups)
+                for j, p in enumerate(g["params"])
+                if p in empty
+            ]
+            self.model_wrapped, self.optimizer = acc.prepare(self.model, optimizer)
+            for i, j, name in slots:
+                self.optimizer.param_groups[i]["params"][j] = self.model_wrapped.get_parameter(name)
         else:
             self.model_wrapped = acc.prepare_model(self.model)
             if self.is_fsdp_enabled:
@@ -239,9 +263,12 @@ class TrainingRuntime:
             acc.backward(loss)
             return loss.detach()
 
+    def _clip_grad_norm(self, max_norm):
+        self.accelerator.clip_grad_norm_(self.model_wrapped.parameters(), max_norm)
+
     def optimizer_step(self):
         if self.args.max_grad_norm and self.args.max_grad_norm > 0:
-            self.accelerator.clip_grad_norm_(self.model_wrapped.parameters(), self.args.max_grad_norm)
+            self._clip_grad_norm(self.args.max_grad_norm)
         self.event("on_pre_optimizer_step")
         with self._probe.stage("train.optimizer"):
             self.optimizer.step()

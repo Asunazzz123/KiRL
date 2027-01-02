@@ -192,8 +192,15 @@ inspect the existing GSM8K recipe with the PPO override.
 uv run python -m examples.train_grpo_gsm8k algo=ppo --cfg job
 ```
 
-Each round performs one joint actor and value update. Full checkpoints include
-the value head. Rollout publication and model exports contain only the actor.
+PPO defaults to `algo.critic_backbone=independent`. The Critic starts from a
+private copy of the Actor's backbone and has a zero-initialized scalar head.
+Budget memory for a second trainable backbone and its optimizer state.
+For the original shared model, including pre-switch PPO checkpoints, use
+`algo=ppo algo.critic_backbone=shared`. The Qwen3.5 script accepts
+`--critic-backbone shared` for the original two-GPU experiment.
+
+Each round updates both roles once. Full checkpoints include the Critic.
+Rollout publication and model exports contain only the Actor.
 See [PPO training](ARCHITECTURE.md#ppotrainer) for the estimator and boundaries.
 
 ## Architecture Highlights

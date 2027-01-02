@@ -185,5 +185,6 @@ report.export(run_dir / "profile_report.json")
 `state.global_step` 作为从 0 开始的窗口编号。一次窗口包含所有 `train.microstep`、
 `train.optimizer` 和实际执行的 `weight_sync`。GRPO 还标记 `grpo.rollout`、
 其中的 `grpo.reward`、`grpo.policy_forward` 及启用 KL 时的 `grpo.reference_forward`。
+PPO 的 `ppo.old_values` 记录 Critic 估值。共享模式下该区间包含共享主干前向。
 若调用者已经打开 `probe.iteration()`，Trainer 不再嵌套窗口。调用者仍负责关闭 Probe、
-轮询后端指标和汇总报告。`examples/train_grpo_gsm8k.py` 只验证和保存配置，不执行训练。
+轮询后端指标和汇总报告。`examples/train_grpo_gsm8k.py` 加上 `--cfg job` 时只打印配置。

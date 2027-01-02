@@ -1,6 +1,6 @@
 # KiRL 的 Hydra 训练配置
 
-从 KiRL 根目录使用项目的 uv 环境运行示例。当前 Hydra 入口完成配置组合、类型与取值校验，并将结果保存为 `resolved_config.yaml`。要执行训练，还需要用解析结果创建 Trainer 并调用 `train()`。[入口](../examples/train_grpo_gsm8k.py) · [配置适配器](../kirl/config/adapters.py)
+从 KiRL 根目录使用项目的 uv 环境运行示例。加上 `--cfg job` 可只检查组合结果。去掉该参数会加载模型、保存配置并执行训练。[入口](../examples/train_grpo_gsm8k.py) · [配置适配器](../kirl/config/adapters.py)
 
 ## 选择配置组与覆盖字段
 
@@ -33,10 +33,24 @@ uv run --no-sync python -m examples.train_grpo_gsm8k \
 ## PPO
 
 用 `uv run python -m examples.train_grpo_gsm8k algo=ppo --cfg job` 检查组合结果。
-任务 YAML 也可用 `kind: ppo` 选择 PPO。每轮使用一批固定轨迹，联合更新一次策略和价值头。
+PPO 默认从 Actor 的初始权重复制独立 Critic 主干，两边各自裁剪梯度。两组参数由同一优化器管理，每轮同步更新一次。独立模式需要额外的主干权重、梯度和优化器状态。
+
+在 [PPO 配置](../configs/algo/ppo.yaml) 里设置 `critic_backbone`。命令行可用 `algo=ppo algo.critic_backbone=shared` 恢复旧的共享模式。任务 YAML 的阶段配置如下，其他训练字段沿用任务设置。
+
+```yaml
+stages:
+  ppo:
+    kind: ppo
+    config:
+      algo:
+        critic_backbone: independent  # 改为 shared 复用 Actor 主干
+```
+
+完整检查点保存 Critic 及其优化器状态。恢复训练时主干模式必须一致，缺少该字段的旧 PPO 检查点使用 `shared`。推理权重同步和 HF 模型导出只包含 Actor。
 
 | 参数 | 默认值 | 含义 |
 | --- | --- | --- |
+| critic_backbone | independent | `independent` 使用两套主干，`shared` 让价值头读取 Actor 的最后一层隐藏状态 |
 | group_size / beta | 1 / 0 | 每个 prompt 的回答数，允许单条。beta 大于 0 时启用参考策略 KL 奖励 |
 | gamma / gae_lambda | 0.99 / 0.95 | 折扣因子和 GAE 系数 |
 | clip_ratio / value_clip_ratio | 0.2 / 0.2 | 分别裁剪策略比率和价值变化。cliprange 仅用于 GRPO |
